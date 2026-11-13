@@ -1,0 +1,118 @@
+# Development Setup
+
+## Versions
+
+| Area | Selected |
+|---|---|
+| Python / Django | 3.12, Django 5.2 LTS, DRF 3.18, simplejwt 5.5, drf-spectacular 0.30, django-filter 26, psycopg 3.3 |
+| Backend tooling | pytest 9, pytest-django 4.14, factory_boy 3.3, time-machine 3.6, Ruff 0.17, mypy 2.4 + django-stubs 6.1 |
+| Database | PostgreSQL 17 (Docker) |
+| Mobile | Expo SDK 58, React Native 0.88, React 19.3, TypeScript 6.0, expo-router 58 |
+| Mobile libraries | TanStack Query 5, Zustand 5, React Hook Form 7 + Zod 4, expo-sqlite, expo-secure-store, expo-network, expo-crypto |
+| Mobile tooling | Jest 30 + jest-expo, React Native Testing Library 14, ESLint 9 (eslint-config-expo), Prettier 3 |
+
+Exact resolved versions: `backend/pyproject.toml` ranges and `mobile/package-lock.json`.
+
+## Prerequisites
+
+Python 3.12+, Node 22+, Docker Desktop. For Android: Android Studio (SDK + an emulator
+image) and JDK 17+ (Android Studio's bundled JBR works).
+
+## Backend
+
+```bash
+cp .env.example .env                    # repo root: database container settings
+cp backend/.env.example backend/.env    # set DJANGO_SECRET_KEY
+docker compose up -d db                 # PostgreSQL on localhost:5433
+
+cd backend
+python -m venv .venv
+.venv/Scripts/activate                  # Windows (macOS/Linux: source .venv/bin/activate)
+pip install --require-hashes -r requirements-dev.txt
+pip install --no-deps -e .
+python manage.py migrate
+python manage.py runserver 0.0.0.0:8000 # 0.0.0.0 so the Android emulator can connect
+```
+
+Port 5433 avoids clashing with a locally installed PostgreSQL on 5432.
+
+Schedule `python manage.py extend_occurrence_windows` daily in deployed environments
+(cron or platform scheduler). Sync and task edits also extend windows on demand.
+
+### Dependencies
+
+`pyproject.toml` declares dependencies as version ranges; it is the only file you edit by
+hand. The pinned files are generated from it with `pip-tools`:
+
+| File | Contents | Used by |
+|---|---|---|
+| `requirements.txt` | Runtime packages only, exact versions + hashes | Deployment |
+| `requirements-dev.txt` | Runtime + test/lint/type-check tools | Local setup, CI |
+
+After changing dependencies in `pyproject.toml`, regenerate both files and commit them
+with the change (from `backend/`):
+
+```bash
+pip-compile --generate-hashes --strip-extras --allow-unsafe -o requirements.txt pyproject.toml
+pip-compile --generate-hashes --strip-extras --allow-unsafe --extra=dev -o requirements-dev.txt pyproject.toml
+pip-sync requirements-dev.txt && pip install --no-deps -e .
+```
+
+To upgrade pinned versions within the allowed ranges, add `--upgrade` (or
+`--upgrade-package <name>`) to both `pip-compile` commands. Hashes make `pip` reject any
+package whose contents differ from what was resolved. `pip-compile` drops platform
+markers, so files generated on Windows also pin the Windows-only `tzdata` and `colorama`;
+both are harmless on Linux.
+
+### Backend checks
+
+```bash
+ruff check . && ruff format --check .
+mypy
+python manage.py makemigrations --check --dry-run
+pytest
+```
+
+## Mobile
+
+```bash
+cd mobile
+cp .env.example .env        # EXPO_PUBLIC_API_URL (default targets the Android emulator)
+npm install
+npm run android             # expo run:android — builds a development build and starts Metro
+```
+
+The app uses native modules (SQLite, SecureStore), so it needs a development build rather
+than Expo Go. On Windows set `JAVA_HOME` to Android Studio's `jbr` folder and
+`ANDROID_HOME` to the SDK if they are not already configured. On a physical device set
+`EXPO_PUBLIC_API_URL` to your machine's LAN IP and add it to `DJANGO_ALLOWED_HOSTS`.
+
+**Windows path length:** with the SDK's default CMake 3.22.1, the native build fails with
+`ninja: error: mkdir(...): No such file or directory` on long project paths (its bundled
+Ninja is not long-path aware). Fix used on the reference machine:
+
+1. Install CMake 3.31.6 (bundles Ninja 1.12, which supports long paths): Android Studio →
+   SDK Manager → SDK Tools → CMake 3.31.6, or from the command line
+   `android sdk install "cmake;3.31.6"` (cmdline-tools).
+2. Generate the native project once with `npx expo prebuild --platform android`, then point
+   Gradle at it in `mobile/android/local.properties` (machine-specific; `android/` is
+   gitignored, so repeat after `prebuild --clean`):
+   ```
+   sdk.dir=C:/Users/<you>/AppData/Local/Android/Sdk
+   cmake.dir=C:/Users/<you>/AppData/Local/Android/Sdk/cmake/3.31.6
+   ```
+
+Alternatively clone the repo to a short path (e.g. `C:\trpg`). A `subst` drive does not
+work (Node resolves it back to the real path and codegen fails).
+
+### Mobile checks
+
+```bash
+npm run check   # typecheck + lint + format:check + test
+```
+
+## CI
+
+`.github/workflows/backend.yml` (PostgreSQL service, lint, format, mypy, migrations check,
+OpenAPI validation, tests) and `.github/workflows/mobile.yml` (typecheck, lint, format,
+tests) run on pushes to `main` and on pull requests touching each area.

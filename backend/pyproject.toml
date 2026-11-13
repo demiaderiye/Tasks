@@ -1,0 +1,75 @@
+[project]
+name = "task-rpg-backend"
+version = "0.1.0"
+description = "Django backend for the Task RPG productivity app"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    "Django>=5.2.19,<5.3",
+    "djangorestframework>=3.18,<3.19",
+    "djangorestframework-simplejwt>=5.5,<5.6",
+    "drf-spectacular>=0.30,<0.31",
+    "django-filter>=26.2,<27",
+    "django-environ>=0.14,<0.15",
+    "django-stubs-ext>=6.1,<7",
+    "psycopg[binary]>=3.3,<3.4",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=9.2,<10",
+    "pytest-django>=4.14,<5",
+    "factory-boy>=3.3,<4",
+    "time-machine>=3.6,<4",
+    "ruff>=0.17,<0.18",
+    "mypy>=2.4,<3",
+    "django-stubs>=6.1,<7",
+    "djangorestframework-stubs>=3.18,<3.19",
+    # Generates the pinned requirements*.txt files from this file.
+    "pip-tools>=7.6,<8",
+]
+
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["config*", "apps*"]
+
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "config.settings"
+python_files = ["test_*.py"]
+testpaths = ["tests"]
+addopts = "--strict-markers"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = ["**/migrations/*"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "N", "SIM", "DJ", "S", "PT", "RET", "C4", "PIE", "PL"]
+ignore = [
+    "PLR0913",  # Some framework hook signatures (DRF/Django) are not ours to shorten.
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106", "PLR2004"]
+
+[tool.mypy]
+python_version = "3.12"
+plugins = ["mypy_django_plugin.main", "mypy_drf_plugin.main"]
+strict = true
+# Tests are excluded from strict typing: factory_boy's stubs are incomplete and test
+# fixtures gain little from annotations. Application code is fully checked.
+files = ["apps", "config", "manage.py"]
+exclude = ["migrations/", "\\.venv/"]
+# DRF and django-filter base classes are only partially typed.
+disallow_subclassing_any = false
+disallow_untyped_calls = false
+
+[[tool.mypy.overrides]]
+module = ["django_filters.*", "environ.*", "factory.*", "rest_framework_simplejwt.*", "drf_spectacular.*", "time_machine.*"]
+ignore_missing_imports = true
+
+[tool.django-stubs]
+django_settings_module = "config.settings"

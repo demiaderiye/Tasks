@@ -1,0 +1,33 @@
+# Environment
+.env
+.env.local
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+build/
+staticfiles/
+
+# Node / Expo
+node_modules/
+.expo/
+dist/
+web-build/
+coverage/
+*.tsbuildinfo
+mobile/android/
+mobile/ios/
+
+# Claude Code personal files (shared CLAUDE.md and .claude/settings.json stay tracked)
+CLAUDE.local.md
+**/.claude/settings.local.json
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.idea/

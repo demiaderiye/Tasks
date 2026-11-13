@@ -1,0 +1,100 @@
+import type { SQLiteDatabase } from 'expo-sqlite';
+
+export const DATABASE_NAME = 'task-rpg.db';
+
+/**
+ * Ordered schema migrations, tracked with PRAGMA user_version. Append new entries;
+ * never edit a shipped one.
+ *
+ * The local tables mirror the API shapes. `tasks.updated_at` always holds the *server*
+ * version stamp (local edits leave it untouched) so offline edits can be checked for
+ * conflicts. Occurrence completion is stored as `completed_at`; a NULL `completion_id`
+ * with a non-NULL `completed_at` means "completed offline, not yet synced".
+ */
+const MIGRATIONS: readonly string[] = [
+  `
+  CREATE TABLE categories (
+    id TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL,
+    color TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE TABLE tasks (
+    id TEXT PRIMARY KEY NOT NULL,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    category_id TEXT,
+    priority INTEGER NOT NULL,
+    difficulty INTEGER NOT NULL,
+    due_date TEXT,
+    due_time TEXT,
+    timezone TEXT NOT NULL,
+    is_active INTEGER NOT NULL,
+    recurrence TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE TABLE occurrences (
+    id TEXT PRIMARY KEY NOT NULL,
+    task_id TEXT NOT NULL,
+    scheduled_for TEXT,
+    due_at TEXT,
+    is_cancelled INTEGER NOT NULL DEFAULT 0,
+    completion_id TEXT,
+    completed_at TEXT,
+    updated_at TEXT NOT NULL
+  );
+  CREATE INDEX occurrences_task_idx ON occurrences (task_id, scheduled_for);
+  CREATE INDEX occurrences_date_idx ON occurrences (scheduled_for);
+  CREATE TABLE outbox (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    operation_id TEXT NOT NULL UNIQUE,
+    type TEXT NOT NULL,
+    entity_id TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    -- 1 while included in a sync request; such entries are never merged into.
+    in_flight INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE TABLE meta (
+    key TEXT PRIMARY KEY NOT NULL,
+    value TEXT NOT NULL
+  );
+  `,
+];
+
+export async function migrateDatabase(db: SQLiteDatabase): Promise<void> {
+  await db.execAsync('PRAGMA journal_mode = WAL;');
+  const row = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
+  const currentVersion = row?.user_version ?? 0;
+  for (let version = currentVersion; version < MIGRATIONS.length; version += 1) {
+    await db.withExclusiveTransactionAsync(async (txn) => {
+      await txn.execAsync(MIGRATIONS[version] ?? '');
+      await txn.execAsync(`PRAGMA user_version = ${version + 1}`);
+    });
+  }
+}
+
+/** Remove all user data, e.g. on logout, so the next account starts clean. */
+export async function clearUserData(db: SQLiteDatabase): Promise<void> {
+  await db.withExclusiveTransactionAsync(async (txn) => {
+    await txn.execAsync(
+      'DELETE FROM occurrences; DELETE FROM tasks; DELETE FROM categories; DELETE FROM outbox; DELETE FROM meta;',
+    );
+  });
+}
+
+export async function getMeta(db: SQLiteDatabase, key: string): Promise<string | null> {
+  const row = await db.getFirstAsync<{ value: string }>('SELECT value FROM meta WHERE key = ?', [
+    key,
+  ]);
+  return row?.value ?? null;
+}
+
+export async function setMeta(db: SQLiteDatabase, key: string, value: string): Promise<void> {
+  await db.runAsync(
+    'INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+    [key, value],
+  );
+}

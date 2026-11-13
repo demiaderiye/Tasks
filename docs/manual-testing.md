@@ -1,0 +1,104 @@
+# Manual Testing
+
+A hands-on checklist for exercising the app end to end on the Android emulator against a
+local backend. Automated tests cover the rules in depth (see `docs/development.md`); this
+list covers what only a running app can show. Items marked **Untested** have not yet been
+checked by hand (see `docs/implementation-progress.md`).
+
+## Setup
+
+Three terminals from the repo root (first-time setup is in `docs/development.md`):
+
+1. **Database:** `docker compose up -d db`
+2. **Backend:**
+   ```
+   cd backend
+   .venv/Scripts/python manage.py migrate
+   .venv/Scripts/python manage.py runserver 0.0.0.0:8000
+   ```
+3. **Emulator:** start one from Android Studio → Device Manager.
+4. **App** (in `mobile/`):
+   - First time, or after adding a native module: `npm run android` (builds and installs
+     the development build, about 5 minutes; on Windows see the CMake note in
+     `docs/development.md`).
+   - Afterwards: `npx expo start --dev-client`, then open Task RPG on the emulator.
+
+**Tools for checking what the server did:**
+- **API docs:** http://localhost:8000/api/v1/docs/ lets you call any endpoint by hand.
+  Log in through `auth/login`, then click Authorize and paste the access token.
+- **Django admin:** http://localhost:8000/admin/ shows the database rows. Create a login
+  first with `.venv/Scripts/python manage.py createsuperuser`.
+- **Going offline:** turn on airplane mode from the emulator's quick settings (swipe down
+  from the top).
+
+## Checklists
+
+### Accounts
+- [ ] Register with a weak password, then with an email that's already used: each shows
+      an error on the right field.
+- [ ] Register properly: you land on Today, and Settings shows the device's timezone.
+- [ ] Close the app completely and reopen it: still signed in.
+- [ ] Sign out, then try 11 wrong logins within a minute: the 11th is refused by the rate
+      limit (`AUTH_THROTTLE_RATE`).
+- [ ] Sign in again: all data comes back from the server.
+
+### Tasks
+- [ ] Create a one-time task with no date: it appears under All tasks, not Today.
+- [ ] Create a one-time task due today with a time. **Untested:** first use of the date
+      and time pickers.
+- [ ] Create a daily task, then a weekly one on chosen weekdays. Saving a weekly task with
+      no weekdays is refused.
+- [ ] Create a monthly task on day 31: next month it lands on the month's last day.
+- [ ] Give a recurring task an end date: occurrences stop after it.
+- [ ] Edit the title, priority and difficulty: the details screen updates.
+- [ ] Archive a task, find it under the Archived filter, then restore it.
+- [ ] On All tasks, search by title, filter by priority, and switch between Open,
+      Completed and Archived.
+
+### Completion rules
+- [ ] Complete a task on Today, then tap again to reopen it. Its history shows the entry
+      marked "(reopened)"; the completion record is kept.
+- [ ] In a recurring task's details, tomorrow's occurrence can't be completed (its
+      checkbox is disabled).
+- [ ] A one-time task can be completed at any time.
+
+### Categories
+- [ ] Create a category, then try the same name in different capitals ("work" vs
+      "Work"): rejected.
+- [ ] Assign the category to a task, then delete the category: the task remains, with no
+      category.
+
+### Offline and sync
+- [ ] Turn on airplane mode, then complete, reopen, create and edit tasks. The banner
+      counts the pending changes.
+- [ ] Complete and reopen the same task while offline: the two cancel out instead of
+      queuing two changes.
+- [ ] Turn airplane mode off: the app syncs on its own, and admin shows the changes.
+- [ ] **Untested, edit conflict:**
+  1. Go offline and rename a task in the app.
+  2. Rename the same task through the API docs (`PATCH /tasks/{id}/`).
+  3. Go back online.
+
+  The app shows a "changed elsewhere" message and keeps the server's title.
+- [ ] Settings → Sync now, both offline and online.
+
+### Time zones and sessions
+- [ ] Change the timezone in Settings to one where today's date differs (e.g.
+      `Pacific/Auckland`): Today moves to that date.
+- [ ] **Token refresh:**
+  1. Set `JWT_ACCESS_TOKEN_MINUTES=1` in `backend/.env` and restart the server.
+  2. Wait 2 minutes, then do something in the app.
+
+  It keeps working without asking you to log in. Put the value back to 15 afterwards.
+
+### Accessibility
+- [ ] **Untested:** turn on TalkBack and go through Today and a task form. Every control
+      is read out by name, including the "busy" state while saving.
+
+## Not testable by hand
+
+- **Missed vs. overdue for recurring tasks:** this depends on the server's clock, so it is
+  covered by the backend tests (`tests/test_occurrence_state.py`). Changing the emulator's
+  date only moves the app's clock, not the server's.
+- **Physical phone:** set `EXPO_PUBLIC_API_URL` in `mobile/.env` to the computer's network
+  IP, add that IP to `DJANGO_ALLOWED_HOSTS` in `backend/.env`, and rebuild.

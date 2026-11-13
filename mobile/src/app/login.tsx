@@ -1,0 +1,42 @@
+import { Link } from 'expo-router';
+import { StyleSheet, Text } from 'react-native';
+import { z } from 'zod';
+
+import { Screen } from '@/components/Screen';
+import { colors, spacing, typography } from '@/constants/theme';
+import { AuthForm } from '@/features/auth/components/AuthForm';
+import { useLogin } from '@/features/auth/hooks';
+
+const loginSchema = z.object({
+  email: z.email('Enter a valid email.'),
+  password: z.string().min(1, 'Enter your password.'),
+});
+
+export default function LoginScreen() {
+  const login = useLogin();
+  return (
+    <Screen edges={['top', 'bottom']}>
+      <Text style={styles.title}>Task RPG</Text>
+      <Text style={styles.subtitle}>Sign in to continue your quest.</Text>
+      <AuthForm
+        schema={loginSchema}
+        defaultValues={{ email: '', password: '' }}
+        fields={[
+          { name: 'email', label: 'Email', keyboardType: 'email-address' },
+          { name: 'password', label: 'Password', secure: true },
+        ]}
+        submitLabel="Sign in"
+        onSubmit={(values) => login.mutateAsync(values)}
+      />
+      <Link href="/register" style={styles.link}>
+        New here? Create an account
+      </Link>
+    </Screen>
+  );
+}
+
+const styles = StyleSheet.create({
+  title: { ...typography.title, color: colors.text, marginTop: spacing.xl },
+  subtitle: { color: colors.textMuted, marginBottom: spacing.lg },
+  link: { color: colors.primary, fontWeight: '600', textAlign: 'center', padding: spacing.md },
+});

@@ -1,0 +1,95 @@
+import DateTimePicker from '@react-native-community/datetimepicker';
+import { useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+
+import { colors, radius, spacing } from '@/constants/theme';
+import {
+  formatDisplayDate,
+  formatTime,
+  fromIsoDate,
+  timeStringToDate,
+  toIsoDate,
+  toTimeString,
+} from '@/lib/dates';
+
+interface DateTimeFieldProps {
+  label: string;
+  mode: 'date' | 'time';
+  /** YYYY-MM-DD for dates, HH:MM for times. */
+  value: string | null;
+  onChange: (value: string | null) => void;
+  clearable?: boolean;
+  placeholder?: string;
+  error?: string;
+}
+
+export function DateTimeField({
+  label,
+  mode,
+  value,
+  onChange,
+  clearable = true,
+  placeholder = 'Not set',
+  error,
+}: DateTimeFieldProps) {
+  const [open, setOpen] = useState(false);
+  const display = value ? (mode === 'date' ? formatDisplayDate(value) : formatTime(value)) : null;
+  const pickerValue = value
+    ? mode === 'date'
+      ? fromIsoDate(value)
+      : timeStringToDate(value)
+    : new Date();
+
+  return (
+    <View style={styles.container}>
+      <Text style={styles.label}>{label}</Text>
+      <View style={styles.row}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`${label}: ${display ?? placeholder}`}
+          onPress={() => setOpen(true)}
+          style={[styles.field, error && styles.fieldError]}
+        >
+          <Text style={display ? styles.value : styles.placeholder}>{display ?? placeholder}</Text>
+        </Pressable>
+        {clearable && value ? (
+          <Pressable accessibilityRole="button" onPress={() => onChange(null)} style={styles.clear}>
+            <Text style={styles.clearText}>Clear</Text>
+          </Pressable>
+        ) : null}
+      </View>
+      {error ? <Text style={styles.error}>{error}</Text> : null}
+      {open ? (
+        <DateTimePicker
+          mode={mode}
+          value={pickerValue}
+          onValueChange={(_event, date) => {
+            setOpen(false);
+            onChange(mode === 'date' ? toIsoDate(date) : toTimeString(date));
+          }}
+          onDismiss={() => setOpen(false)}
+        />
+      ) : null}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { gap: spacing.xs },
+  label: { color: colors.text, fontWeight: '600' },
+  row: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  field: {
+    flex: 1,
+    backgroundColor: colors.surface,
+    borderColor: colors.border,
+    borderWidth: 1,
+    borderRadius: radius.md,
+    padding: spacing.md,
+  },
+  fieldError: { borderColor: colors.danger },
+  value: { color: colors.text, fontSize: 16 },
+  placeholder: { color: colors.textMuted, fontSize: 16 },
+  clear: { padding: spacing.sm },
+  clearText: { color: colors.primary, fontWeight: '600' },
+  error: { color: colors.danger, fontSize: 13 },
+});

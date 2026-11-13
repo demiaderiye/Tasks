@@ -1,0 +1,41 @@
+import { StyleSheet, Text, TextInput, View, type TextInputProps } from 'react-native';
+
+import { colors, radius, spacing } from '@/constants/theme';
+
+export interface TextFieldProps extends Omit<TextInputProps, 'style'> {
+  label: string;
+  error?: string;
+}
+
+export function TextField({ label, error, ...inputProps }: TextFieldProps) {
+  return (
+    <View style={styles.container}>
+      <Text style={styles.label}>{label}</Text>
+      <TextInput
+        accessibilityLabel={label}
+        placeholderTextColor={colors.textMuted}
+        style={[styles.input, inputProps.multiline && styles.multiline, error && styles.inputError]}
+        {...inputProps}
+      />
+      {error ? <Text style={styles.error}>{error}</Text> : null}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { gap: spacing.xs },
+  label: { color: colors.text, fontWeight: '600' },
+  input: {
+    backgroundColor: colors.surface,
+    borderColor: colors.border,
+    borderWidth: 1,
+    borderRadius: radius.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.md,
+    fontSize: 16,
+    color: colors.text,
+  },
+  multiline: { minHeight: 88, textAlignVertical: 'top' },
+  inputError: { borderColor: colors.danger },
+  error: { color: colors.danger, fontSize: 13 },
+});
