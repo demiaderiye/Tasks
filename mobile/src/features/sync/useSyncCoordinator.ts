@@ -5,7 +5,8 @@ import { useEffect } from 'react';
 import { AppState } from 'react-native';
 
 import { NetworkError, userFacingMessage } from '@/api/errors';
-import { LOCAL_QUERY_KEY } from '@/features/tasks/queryKeys';
+import { refreshReminders } from '@/features/reminders/reminderScheduler';
+import { LOCAL_QUERY_KEY, queryKeys } from '@/features/tasks/queryKeys';
 import { getMeta } from '@/storage/database';
 
 import { countPendingOperations, resetInFlight } from './outboxRepository';
@@ -29,11 +30,18 @@ export function useSyncCoordinator(): void {
     const runOnce = async () => {
       store.update({ isSyncing: true });
       try {
-        const notices = await synchronize(db);
+        const { notices, confirmedRewards } = await synchronize(db);
+        const current = useSyncStore.getState();
         store.update({
           isOffline: false,
-          notices: [...useSyncStore.getState().notices, ...notices],
+          notices: [...current.notices, ...notices],
+          rewards: [...current.rewards, ...confirmedRewards],
         });
+        if (confirmedRewards.length > 0) {
+          // XP, gold and levels changed on the server; refresh the cached sheet.
+          await queryClient.invalidateQueries({ queryKey: queryKeys.character() });
+          await queryClient.invalidateQueries({ queryKey: queryKeys.rewardHistory() });
+        }
       } catch (error) {
         if (!(error instanceof NetworkError)) {
           store.update({
@@ -51,6 +59,8 @@ export function useSyncCoordinator(): void {
           lastSyncedAt: await getMeta(db, LAST_SYNCED_KEY),
         });
         await queryClient.invalidateQueries({ queryKey: [LOCAL_QUERY_KEY] });
+        // Pulled changes (other devices, completions, reminder edits) reshape the plan.
+        refreshReminders();
       }
     };
 

@@ -1,14 +1,19 @@
-"""Completing and reopening occurrences.
+"""Completing and reopening (virtual) occurrences.
 
-Both operations are idempotent by meaning: completing a completed occurrence returns the
-existing completion, reopening an open one is a no-op. Together with the per-occurrence
-row lock and the partial unique index, a retried or concurrent request can never create
-a second active completion.
+Both operations are idempotent by meaning: completing a completed instance returns the
+existing completion, reopening an open one is a no-op. With the task row lock and the
+partial unique index on ``(task, occurrence_key)``, a retried, concurrent or
+other-device request can never create a second active completion for an instance.
+
+Schedule revisions vs. offline completions: a completion is judged against the
+schedule *as it stood when the user tapped it* (``completed_at``), so a revision made on
+another device before the completion syncs cannot invalidate it. If the instance is not
+in that schedule, the current one is tried (this device's own offline edit synced just
+before). The completion records the version that generated the instance.
 """
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import date, datetime
-from uuid import UUID
 
 from django.db import transaction
 from django.utils import timezone
@@ -18,15 +23,23 @@ from apps.accounts.models import User
 from apps.tasks import config
 from apps.tasks.events import publish_completed, publish_reopened
 from apps.tasks.exceptions import InvalidCompletionTimeError, OccurrenceNotCompletableError
-from apps.tasks.models import CompletionSource, TaskCompletion, TaskOccurrence
-from apps.tasks.occurrence_state import completion_blocker
-from apps.tasks.scheduling import local_today
-from apps.tasks.selectors import occurrence_facts, occurrences_with_state
+from apps.tasks.models import CompletionSource, Task, TaskCompletion
+from apps.tasks.occurrence_state import OccurrenceFacts, completion_blocker
+from apps.tasks.occurrences import (
+    CompletionIndex,
+    OccurrenceKey,
+    VirtualOccurrence,
+    occurrence_for_key,
+    resolve_occurrence_key,
+)
+from apps.tasks.scheduling import local_today, timeline_for
+from apps.tasks.timeline import Instance, TaskTimeline
 
 
 @dataclass(frozen=True)
 class CompletionRequest:
-    occurrence_id: UUID
+    # A stable occurrence key, or a legacy occurrence UUID from an older client.
+    occurrence: str
     source: CompletionSource = CompletionSource.ONLINE
     # When the user actually completed it (device time for offline). Defaults to now.
     completed_at: datetime | None = None
@@ -35,73 +48,120 @@ class CompletionRequest:
 @dataclass(frozen=True)
 class CompletionResult:
     completion: TaskCompletion
-    occurrence: TaskOccurrence
+    occurrence: VirtualOccurrence
     created: bool
 
 
 @dataclass(frozen=True)
 class ReopenResult:
-    occurrence: TaskOccurrence
-    reopened: bool
+    occurrence: VirtualOccurrence
+    # The completion this call reopened; None when the instance was already open.
+    completion: TaskCompletion | None
 
 
 def complete_occurrence(user: User, request: CompletionRequest) -> CompletionResult:
     with transaction.atomic():
-        occurrence = _lock_owned_occurrence(user, request.occurrence_id)
-        existing = _active_completion(occurrence)
-        if existing is not None:
-            return CompletionResult(existing, occurrence, created=False)
-
+        key = resolve_occurrence_key(user, request.occurrence)
+        task = _lock_owned_task(user, key)
+        timeline = timeline_for(task)
         now = timezone.now()
         completed_at = _validated_completed_at(request.completed_at, now)
+        existing = _active_completion(task, timeline, key, timeline.find(key.instance))
+        if existing is not None:
+            return CompletionResult(existing, _occurrence(user, task, key), created=False)
+
         # Eligibility is judged as of the user's local date at completion time, so a
         # completion made offline yesterday evening is still valid when synced today.
-        _ensure_completable(occurrence, local_today(user.settings.timezone, completed_at))
+        as_of = local_today(user.settings.timezone, completed_at)
+        instance, judged_by = _eligible_instance(task, timeline, key, completed_at, as_of)
+        existing = _active_completion(task, timeline, key, instance)
+        if existing is not None:  # a moved one-time instance that is already done
+            return CompletionResult(existing, _occurrence(user, task, key), created=False)
+        _ensure_completable(task, judged_by, instance, as_of)
 
         completion = TaskCompletion.objects.create(
-            occurrence=occurrence, completed_at=completed_at, source=request.source
+            task=task,
+            schedule_id=instance.schedule.schedule_id,
+            occurrence_key=instance.key,
+            scheduled_for=instance.scheduled_for,
+            completed_at=completed_at,
+            source=request.source,
         )
-        _touch(occurrence, now)
-        publish_completed(completion)
-    return CompletionResult(completion, _reload(user, occurrence.id), created=True)
+        publish_completed(completion, str(key))
+    return CompletionResult(completion, _occurrence(user, task, key), created=True)
 
 
-def reopen_occurrence(user: User, occurrence_id: UUID) -> ReopenResult:
+def reopen_occurrence(user: User, occurrence: str) -> ReopenResult:
     with transaction.atomic():
-        occurrence = _lock_owned_occurrence(user, occurrence_id)
-        completion = _active_completion(occurrence)
+        key = resolve_occurrence_key(user, occurrence)
+        task = _lock_owned_task(user, key)
+        timeline = timeline_for(task)
+        instance = timeline.find(key.instance)
+        completion = _active_completion(task, timeline, key, instance)
         if completion is None:
-            return ReopenResult(occurrence, reopened=False)
+            return ReopenResult(_occurrence(user, task, key), completion=None)
 
-        # Only reopen what could be completed again; otherwise reopening a missed
-        # occurrence would strand it in a state the user can never resolve.
-        _ensure_completable(occurrence, local_today(user.settings.timezone), ignore_completion=True)
+        # Only reopen what could be completed again under the current schedule;
+        # otherwise reopening would strand an instance the user can never resolve.
+        today = local_today(user.settings.timezone)
+        if instance is None:
+            raise OccurrenceNotCompletableError(
+                "This occurrence is no longer part of the task's schedule.",
+                code="occurrence_cancelled",
+            )
+        _ensure_completable(task, timeline, instance, today)
         now = timezone.now()
         completion.reopened_at = now
         completion.save(update_fields=["reopened_at", "updated_at"])
-        _touch(occurrence, now)
-        publish_reopened(completion, now)
-    return ReopenResult(_reload(user, occurrence.id), reopened=True)
+        publish_reopened(completion, str(key), now)
+    return ReopenResult(_occurrence(user, task, key), completion=completion)
 
 
-def _lock_owned_occurrence(user: User, occurrence_id: UUID) -> TaskOccurrence:
-    # Lock only the occurrence row (not the joined task) to serialize completion of the
-    # same occurrence without blocking unrelated edits to the task.
-    occurrence = (
-        occurrences_with_state(user)
-        .select_for_update(of=("self",))
-        .select_related("task__user__settings")
-        .filter(pk=occurrence_id)
+def _lock_owned_task(user: User, key: OccurrenceKey) -> Task:
+    # The task row lock serializes completions of the task's instances with each other
+    # and with schedule revisions (services.update_task takes the same lock).
+    task = (
+        Task.objects.select_for_update(of=("self",))
+        .filter(pk=key.task_id, user=user)
+        .select_related("user__settings")
+        .prefetch_related("schedules")
         .first()
     )
-    if occurrence is None:
+    if task is None:
         # Same response for "missing" and "someone else's" to avoid leaking existence.
         raise NotFound("Occurrence not found.")
-    return occurrence
+    return task
 
 
-def _active_completion(occurrence: TaskOccurrence) -> TaskCompletion | None:
-    return occurrence.completions.filter(reopened_at__isnull=True).first()
+def _eligible_instance(
+    task: Task, timeline: TaskTimeline, key: OccurrenceKey, completed_at: datetime, as_of: date
+) -> tuple[Instance, TaskTimeline]:
+    """The instance and the timeline that judges it: the schedule as of the tap first
+    (keeping the user's original context), else the current one."""
+    then = timeline.as_of(completed_at)
+    for candidate in (then, timeline):
+        instance = candidate.find(key.instance)
+        if instance is not None:
+            return instance, candidate
+    raise OccurrenceNotCompletableError(
+        "This occurrence is not part of the task's schedule (it is cancelled).",
+        code="occurrence_cancelled",
+    )
+
+
+def _active_completion(
+    task: Task, timeline: TaskTimeline, key: OccurrenceKey, instance: Instance | None
+) -> TaskCompletion | None:
+    active = TaskCompletion.objects.filter(task=task, reopened_at__isnull=True).select_related(
+        "schedule"
+    )
+    by_key = active.filter(occurrence_key=key.instance).first()
+    if by_key is not None or instance is None or instance.segment is None:
+        return by_key
+    segment = timeline.segment_versions(instance.segment)
+    return CompletionIndex(active.filter(schedule__version__in=segment)).for_instance(
+        task.id, instance, timeline
+    )
 
 
 def _validated_completed_at(completed_at: datetime | None, now: datetime) -> datetime:
@@ -115,13 +175,21 @@ def _validated_completed_at(completed_at: datetime | None, now: datetime) -> dat
 
 
 def _ensure_completable(
-    occurrence: TaskOccurrence, as_of: date, *, ignore_completion: bool = False
+    task: Task, timeline: TaskTimeline, instance: Instance, as_of: date
 ) -> None:
-    if not occurrence.task.is_active:
+    if not task.is_active:
         raise OccurrenceNotCompletableError("The task is archived.", code="task_archived")
-    facts = occurrence_facts(occurrence)
-    if ignore_completion:
-        facts = replace(facts, is_completed=False)
+    facts = OccurrenceFacts(
+        is_cancelled=False,
+        is_completed=False,
+        is_recurring=instance.is_recurring,
+        scheduled_for=instance.scheduled_for,
+        next_scheduled_for=(
+            None
+            if instance.scheduled_for is None
+            else timeline.next_after(instance.scheduled_for, as_of)
+        ),
+    )
     blocker = completion_blocker(facts, as_of)
     if blocker is not None:
         raise OccurrenceNotCompletableError(
@@ -130,10 +198,10 @@ def _ensure_completable(
         )
 
 
-def _touch(occurrence: TaskOccurrence, now: datetime) -> None:
-    # Completion state is derived, but the change feed keys on updated_at.
-    TaskOccurrence.objects.filter(pk=occurrence.pk).update(updated_at=now)
-
-
-def _reload(user: User, occurrence_id: UUID) -> TaskOccurrence:
-    return occurrences_with_state(user).get(pk=occurrence_id)
+def _occurrence(user: User, task: Task, key: OccurrenceKey) -> VirtualOccurrence:
+    today = local_today(user.settings.timezone)
+    fresh = Task.objects.prefetch_related("schedules").get(pk=task.pk)
+    occurrence = occurrence_for_key(fresh, key, today)
+    if occurrence is None:
+        raise NotFound("Occurrence not found.")
+    return occurrence

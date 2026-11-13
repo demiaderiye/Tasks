@@ -2,8 +2,9 @@
 
 Mobile-first productivity app that gamifies real-world task completion through RPG
 character progression. Monorepo: `backend/` (Django + DRF + PostgreSQL) and `mobile/`
-(Expo + React Native + TypeScript). Phase 1 = task-management foundation only; RPG
-systems (characters, XP, inventory, combat) come in later phases.
+(Expo + React Native + TypeScript). Phase 1 = task-management foundation; Phase 2 =
+character progression (characters, XP, levels, attributes, skills, gold). Inventory,
+equipment, combat and the Godot client come in later phases.
 
 Resume context: read `docs/implementation-progress.md` first. Architecture, data model,
 API and setup live in `docs/`.
@@ -15,38 +16,57 @@ add what is specific to this project and take precedence where they differ.
 ## Project rules
 
 ### Domain vocabulary
-One name per concept: `Task`, `TaskOccurrence`, `TaskCompletion`, `TaskCategory`; later
-phases add `Character` and `RewardGrant`.
+One name per concept: `Task`, `TaskSchedule` (a schedule version), occurrence (a
+*virtual* scheduled instance with a stable occurrence key; never stored),
+`TaskCompletion`, `TaskCategory`, `LegacyTaskOccurrence` (frozen pre-refactor rows);
+`Character`, `CharacterAttributes`, `SkillProgress`, `RewardGrant` (one ledger entry,
+`kind` grant or reversal), `CategorySkill`. Keep distinct: *character XP* vs *skill XP*,
+*level* vs *highest level*, *attribute points* (spent on attributes) vs *gold*.
 
 ### Where each layer lives
 - Backend apps `accounts`, `tasks`, `sync`, `core`: models; DRF serializers; thin
-  ViewSets; services in `services.py`, `completion.py` and `scheduling.py`; reads in
-  `selectors.py`. Views never contain scheduling, completion or reward logic.
+  ViewSets; services in `services.py` and `completion.py`; reads in `selectors.py`.
+  Occurrences: pure `timeline.py` (reuses `recurrence.py`), read-side merge with
+  completions in `occurrences.py`. Views never contain scheduling, completion or reward
+  logic. Never persist future occurrences; never mutate a past schedule version.
+- `apps.progression`: pure rules in `leveling.py` / `rewards.py` (no ORM), reward
+  workflow in `ledger.py`, character workflows in `services.py`, reads and the derived
+  character sheet in `selectors.py`, event wiring in `receivers.py`.
 - Mobile: task and occurrence screens read only local SQLite, and their writes go through
-  `taskCommands.ts` plus the sync outbox (categories and profile are online-only API calls).
+  `taskCommands.ts` plus the sync outbox (categories, profile and character actions are
+  online-only API calls; the character sheet has a read-only SQLite cache).
   Server state uses TanStack Query; Zustand only for session and sync status.
 
 ### RPG boundary
 - The mobile client is untrusted: never award or compute RPG rewards on the client.
-- Task completion stays independent of reward logic. Future progression subscribes to
-  `apps.tasks.events` (`task_completed`, `task_completion_reopened`) keyed by
-  `TaskCompletion.id`; see `docs/architecture.md` §6.
-- No RPG tables, placeholder classes or game abstractions before their phase.
+- Task completion stays independent of reward logic: progression subscribes to
+  `apps.tasks.events` (`task_completed`, `task_completion_reopened`), keyed by
+  `TaskCompletion.id`. Events are dispatched inside the completion transaction, so
+  receivers may only do transactional DB work; see `docs/architecture.md` §6–7.
+- No inventory, equipment or combat tables, placeholders or abstractions before their
+  phase.
 
-### Phase 1 limits
+### Infrastructure limits
 No Redis, Celery, microservices, Kubernetes or game engine.
 
 ### Configuration
-- Domain settings live in `backend/apps/tasks/config.py` and `backend/apps/sync/config.py`.
-  `mobile/src/constants/tasks.ts` mirrors the backend values; change both together.
+- Domain settings live in `backend/apps/tasks/config.py`, `backend/apps/sync/config.py`
+  and `backend/apps/progression/config.py`. `mobile/src/constants/tasks.ts` and
+  `progression.ts` mirror the form-validation values; change both together.
+- Progression rulesets are versioned: never edit a published ruleset; add a version.
 - `EXPO_PUBLIC_*` values are embedded in the app bundle, so never put secrets there.
   Tokens live in `expo-secure-store` only.
 
 ### Data invariants
-- No duplicate completions: one active completion per occurrence and one live occurrence
-  per (task, date), enforced by partial unique indexes.
+- No duplicate completions: one active completion per logical instance
+  `(task, occurrence_key)` (partial unique index); schedule versions never overlap
+  (exclusion constraint). Schedule changes are prospective revisions.
 - Preserve completion history: reopening sets `reopened_at` and never deletes the row.
 - Retried sync operations are idempotent through `SyncOperation` (client operation IDs).
+- At most one grant and one reversal per `TaskCompletion` (partial unique index); the
+  ledger is append-only and character/skill balances always equal its sums.
+- Completions and schedule revisions lock the task row; balance changes lock the
+  character row; lock order is task → character.
 
 ### Progress notes
 Keep `docs/implementation-progress.md` current at the end of each increment.

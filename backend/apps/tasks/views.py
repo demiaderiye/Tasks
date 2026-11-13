@@ -1,24 +1,26 @@
 from typing import Any
-from uuid import UUID
 
 from django.db.models import QuerySet
-from drf_spectacular.utils import extend_schema
+from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import NotFound
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.serializers import BaseSerializer
 
 from apps.accounts.request_user import authenticated_user
 from apps.core.pagination import StandardPagination
+from apps.progression.models import RewardKind
+from apps.progression.selectors import completion_reward
 from apps.tasks.completion import CompletionRequest, complete_occurrence, reopen_occurrence
 from apps.tasks.filters import TaskFilter
-from apps.tasks.models import Task, TaskCategory, TaskOccurrence
+from apps.tasks.models import Task, TaskCategory
+from apps.tasks.occurrences import VirtualOccurrence, occurrence_for_key, resolve_occurrence_key
 from apps.tasks.scheduling import user_today
 from apps.tasks.selectors import (
-    occurrence_facts,
-    occurrences_with_state,
     owned_categories,
+    owned_tasks,
     task_completion_history,
     tasks_with_completion_flag,
     today_occurrences,
@@ -36,6 +38,15 @@ from apps.tasks.serializers import (
 from apps.tasks.services import create_task, delete_category, set_task_archived, update_task
 
 UUID_PATTERN = "[0-9a-fA-F-]{36}"
+# A stable occurrence key ("<task uuid>:<YYYY-MM-DD | undated:n>") or a legacy occurrence
+# UUID that older clients still hold.
+OCCURRENCE_ID_PATTERN = r"[0-9a-fA-F-]{36}(?::[0-9a-z:-]+)?"
+OCCURRENCE_ID_PARAMETER = OpenApiParameter(
+    "id",
+    str,
+    OpenApiParameter.PATH,
+    description="Stable occurrence key, or a legacy occurrence UUID.",
+)
 # PUT is omitted everywhere: PATCH is the single update path, which keeps offline
 # merge semantics (partial updates) consistent between REST and sync.
 WRITE_METHODS = ("get", "post", "patch", "delete", "head", "options")
@@ -87,7 +98,9 @@ class TaskViewSet(
         task = create_task(
             authenticated_user(request), serializer.to_task_input(), serializer.client_identifiers()
         )
-        return Response(self.get_serializer(task).data, status=status.HTTP_201_CREATED)
+        return Response(
+            self.get_serializer(self._reload(task)).data, status=status.HTTP_201_CREATED
+        )
 
     def partial_update(self, request: Request, *args: Any, **kwargs: Any) -> Response:
         task = self.get_object()
@@ -96,7 +109,11 @@ class TaskViewSet(
         )
         serializer.is_valid(raise_exception=True)
         task = update_task(task, serializer.to_task_input())
-        return Response(self.get_serializer(task).data)
+        return Response(self.get_serializer(self._reload(task)).data)
+
+    def _reload(self, task: Task) -> Task:
+        # Fresh copy with prefetched schedule versions (a revision may have added one).
+        return self.get_queryset().get(pk=task.pk)
 
     @extend_schema(request=None, responses=TaskSerializer)
     @action(detail=True, methods=["post"])
@@ -119,24 +136,33 @@ class TaskViewSet(
         return paginator.get_paginated_response(CompletionSerializer(page, many=True).data)
 
 
-class OccurrenceViewSet(mixins.RetrieveModelMixin, viewsets.GenericViewSet[TaskOccurrence]):
-    queryset = TaskOccurrence.objects.none()
-    serializer_class = OccurrenceSerializer
-    lookup_value_regex = UUID_PATTERN
+class OccurrenceViewSet(viewsets.ViewSet):
+    """Occurrences are virtual (computed from schedule versions), so there is no
+    queryset: each request expands the relevant timeline and merges completions."""
 
-    def get_queryset(self) -> QuerySet[TaskOccurrence]:
-        return occurrences_with_state(authenticated_user(self.request))
+    lookup_value_regex = OCCURRENCE_ID_PATTERN
 
-    def get_serializer_context(self) -> dict[str, Any]:
-        context = dict(super().get_serializer_context())
-        if self.request is not None:
-            context["today"] = user_today(authenticated_user(self.request))
-        return context
+    def _context(self, request: Request) -> dict[str, Any]:
+        return {"request": request, "today": user_today(authenticated_user(request))}
+
+    def _occurrence(self, request: Request, raw_id: str) -> VirtualOccurrence:
+        user = authenticated_user(request)
+        key = resolve_occurrence_key(user, raw_id)
+        task = owned_tasks(user).filter(pk=key.task_id).first()
+        occurrence = None if task is None else occurrence_for_key(task, key, user_today(user))
+        if occurrence is None:
+            raise NotFound("Occurrence not found.")
+        return occurrence
+
+    @extend_schema(parameters=[OCCURRENCE_ID_PARAMETER], responses=OccurrenceSerializer)
+    def retrieve(self, request: Request, pk: str) -> Response:
+        occurrence = self._occurrence(request, pk)
+        return Response(OccurrenceSerializer(occurrence, context=self._context(request)).data)
 
     @extend_schema(responses=TodaySerializer)
     @action(detail=False, methods=["get"])
     def today(self, request: Request) -> Response:
-        context = self.get_serializer_context()
+        context = self._context(request)
         due_today, overdue = today_occurrences(authenticated_user(request), context["today"])
         body = {
             "date": context["today"],
@@ -144,13 +170,14 @@ class OccurrenceViewSet(mixins.RetrieveModelMixin, viewsets.GenericViewSet[TaskO
             "overdue": overdue,
             "summary": {
                 "scheduled": len(due_today),
-                "completed": sum(occurrence_facts(o).is_completed for o in due_today),
+                "completed": sum(o.completion is not None for o in due_today),
                 "overdue": len(overdue),
             },
         }
         return Response(TodaySerializer(body, context=context).data)
 
     @extend_schema(
+        parameters=[OCCURRENCE_ID_PARAMETER],
         request=CompleteOccurrenceSerializer,
         responses={200: CompletionResponseSerializer, 201: CompletionResponseSerializer},
     )
@@ -161,19 +188,30 @@ class OccurrenceViewSet(mixins.RetrieveModelMixin, viewsets.GenericViewSet[TaskO
         result = complete_occurrence(
             authenticated_user(request),
             CompletionRequest(
-                occurrence_id=UUID(pk), completed_at=payload.validated_data.get("completed_at")
+                occurrence=pk, completed_at=payload.validated_data.get("completed_at")
             ),
         )
-        body = {"completion": result.completion, "occurrence": result.occurrence}
+        body = {
+            "completion": result.completion,
+            "occurrence": result.occurrence,
+            "rewards": completion_reward(result.completion.id, RewardKind.GRANT),
+        }
         return Response(
-            CompletionResponseSerializer(body, context=self.get_serializer_context()).data,
+            CompletionResponseSerializer(body, context=self._context(request)).data,
             # 200 on a retry signals "already done" without creating anything new.
             status=status.HTTP_201_CREATED if result.created else status.HTTP_200_OK,
         )
 
-    @extend_schema(request=None, responses=ReopenResponseSerializer)
+    @extend_schema(
+        parameters=[OCCURRENCE_ID_PARAMETER], request=None, responses=ReopenResponseSerializer
+    )
     @action(detail=True, methods=["post"])
     def reopen(self, request: Request, pk: str) -> Response:
-        result = reopen_occurrence(authenticated_user(request), UUID(pk))
-        body = {"occurrence": result.occurrence}
-        return Response(ReopenResponseSerializer(body, context=self.get_serializer_context()).data)
+        result = reopen_occurrence(authenticated_user(request), pk)
+        reversal = (
+            None
+            if result.completion is None
+            else completion_reward(result.completion.id, RewardKind.REVERSAL)
+        )
+        body = {"occurrence": result.occurrence, "rewards": reversal}
+        return Response(ReopenResponseSerializer(body, context=self._context(request)).data)

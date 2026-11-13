@@ -11,6 +11,7 @@ import { Screen } from '@/components/Screen';
 import { TextField } from '@/components/TextField';
 import { colors, spacing, typography } from '@/constants/theme';
 import { useLogout } from '@/features/auth/hooks';
+import { requestReminderPermission } from '@/features/reminders/reminderScheduler';
 import { useProfile, useUpdateProfile } from '@/features/settings/hooks';
 import { syncNow, useSyncStore } from '@/features/sync/syncStore';
 import { deviceTimeZone, isValidTimeZone } from '@/lib/dates';
@@ -78,9 +79,10 @@ function SettingsForm({ profile }: { profile: Profile }) {
         <Switch
           accessibilityLabel="Notifications"
           value={profile.settings.notifications_enabled}
-          onValueChange={(enabled) =>
-            updateProfile.mutate({ settings: { notifications_enabled: enabled } })
-          }
+          onValueChange={(enabled) => {
+            updateProfile.mutate({ settings: { notifications_enabled: enabled } });
+            if (enabled) void requestReminderPermission();
+          }}
         />
       </View>
       {updateProfile.error ? (

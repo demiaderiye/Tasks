@@ -64,3 +64,65 @@ export function timeStringToDate(time: string): Date {
   date.setHours(hours ?? 0, minutes ?? 0, 0, 0);
   return date;
 }
+
+/** Offset of `timeZone` from UTC at `instant`, in milliseconds (e.g. -6h for CST). */
+function timeZoneOffsetMs(instant: number, timeZone: string): number {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    hourCycle: 'h23',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  }).formatToParts(new Date(instant));
+  const part = (type: Intl.DateTimeFormatPartTypes) =>
+    Number(parts.find((candidate) => candidate.type === type)?.value ?? 0);
+  const wallClockAsUtc = Date.UTC(
+    part('year'),
+    part('month') - 1,
+    part('day'),
+    part('hour'),
+    part('minute'),
+    part('second'),
+  );
+  return wallClockAsUtc - Math.floor(instant / 1000) * 1000;
+}
+
+/**
+ * The instant at which the wall clock in `timeZone` shows `date` + `time` (HH:MM[:SS]).
+ * DST follows the backend (Python zoneinfo, fold=0): an ambiguous fall-back time resolves
+ * to its first occurrence and a time inside the spring-forward gap to the instant after
+ * the transition (e.g. 02:30 becomes 03:30).
+ */
+export function zonedDateTimeToInstant(date: IsoDate, time: string, timeZone: string): Date {
+  const [year, month, day] = date.split('-').map(Number);
+  const [hour, minute, second] = time.split(':').map(Number);
+  const wallClockAsUtc = Date.UTC(
+    year ?? 1970,
+    (month ?? 1) - 1,
+    day ?? 1,
+    hour ?? 0,
+    minute ?? 0,
+    second ?? 0,
+  );
+  // The offset can differ on either side of a transition, so try both and keep the
+  // candidates whose wall clock really matches.
+  const offsets = new Set([
+    timeZoneOffsetMs(wallClockAsUtc, timeZone),
+    timeZoneOffsetMs(wallClockAsUtc - timeZoneOffsetMs(wallClockAsUtc, timeZone), timeZone),
+  ]);
+  const candidates = [...offsets].map((offset) => wallClockAsUtc - offset);
+  const exact = candidates.filter(
+    (instant) => instant + timeZoneOffsetMs(instant, timeZone) === wallClockAsUtc,
+  );
+  return new Date(exact.length > 0 ? Math.min(...exact) : Math.max(...candidates));
+}
+
+/** `date` (YYYY-MM-DD) moved by a whole number of calendar days (negative = earlier). */
+export function addDaysToIsoDate(date: IsoDate, days: number): IsoDate {
+  const shifted = fromIsoDate(date);
+  shifted.setDate(shifted.getDate() + days);
+  return toIsoDate(shifted);
+}

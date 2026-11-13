@@ -1,5 +1,5 @@
 import uuid
-from datetime import timedelta
+from datetime import date, timedelta
 
 import pytest
 from django.urls import reverse
@@ -7,7 +7,7 @@ from django.urls import reverse
 from apps.sync.models import SyncOperation
 from apps.tasks.models import CompletionSource, Task, TaskCompletion
 from tests.conftest import NOW, TODAY
-from tests.factories import TaskCategoryFactory, daily, make_task
+from tests.factories import TaskCategoryFactory, daily, make_task, occurrence_of
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("frozen_time")]
 
@@ -27,7 +27,9 @@ def sync(client, operations=(), cursor=None):
 
 
 class TestOperations:
-    def test_offline_create_and_complete_in_one_batch(self, auth_client, user):
+    def test_old_client_offline_create_and_complete_by_occurrence_alias(self, auth_client, user):
+        # Pre-virtual clients invent an occurrence ID for a one-time task and complete it
+        # by that ID; the alias keeps those queued operations working.
         task_id, occurrence_id = uuid.uuid4(), uuid.uuid4()
 
         body = sync(
@@ -46,7 +48,7 @@ class TestOperations:
 
         assert [r["status"] for r in body["results"]] == ["applied", "applied"]
         assert body["results"][1]["entity"]["state"] == "completed"
-        completion = TaskCompletion.objects.get(occurrence_id=occurrence_id)
+        completion = TaskCompletion.objects.get(task_id=task_id)
         assert completion.source == CompletionSource.OFFLINE_SYNC
         assert Task.objects.get(pk=task_id).user == user
 
@@ -161,8 +163,8 @@ class TestOperations:
         assert body["results"][0]["entity"]["is_active"] is False
 
     def test_completing_already_completed_occurrence_is_applied_no_op(self, auth_client, user):
-        occurrence = make_task(user).occurrences.get()
-        complete = {"occurrence_id": str(occurrence.id)}
+        occurrence = occurrence_of(make_task(user))
+        complete = {"occurrence_key": occurrence.id}
 
         body = sync(
             auth_client,
@@ -173,11 +175,16 @@ class TestOperations:
         )
 
         assert [r["status"] for r in body["results"]] == ["applied", "applied"]
-        assert TaskCompletion.objects.filter(occurrence=occurrence).count() == 1
+        assert (
+            TaskCompletion.objects.filter(
+                task=occurrence.task, occurrence_key=occurrence.instance
+            ).count()
+            == 1
+        )
 
     def test_business_rule_violation_is_rejected_with_code(self, auth_client, user):
         task = make_task(user, recurrence=daily(TODAY))
-        tomorrow = task.occurrences.get(scheduled_for=TODAY + timedelta(days=1))
+        tomorrow = occurrence_of(task, TODAY + timedelta(days=1))
 
         body = sync(
             auth_client, [operation("occurrence.complete", {"occurrence_id": str(tomorrow.id)})]
@@ -188,7 +195,7 @@ class TestOperations:
 
     def test_cannot_touch_other_users_data(self, auth_client, other_user):
         foreign = make_task(other_user)
-        foreign_occurrence = foreign.occurrences.get()
+        foreign_occurrence = occurrence_of(foreign)
 
         body = sync(
             auth_client,
@@ -258,7 +265,7 @@ class TestChangeFeed:
         assert unchanged.title not in titles
 
     def test_completion_marks_occurrence_as_changed(self, auth_client, user, frozen_time):
-        occurrence = make_task(user).occurrences.get()
+        occurrence = occurrence_of(make_task(user))
         cursor = sync(auth_client)["cursor"]
         frozen_time.shift(timedelta(minutes=5))
         auth_client.post(reverse("occurrence-complete", args=[occurrence.id]))
@@ -268,7 +275,7 @@ class TestChangeFeed:
         assert [o["id"] for o in body["changes"]["occurrences"]] == [str(occurrence.id)]
         assert body["changes"]["occurrences"][0]["state"] == "completed"
 
-    def test_sync_extends_recurring_windows(self, auth_client, user, frozen_time):
+    def test_window_follows_today_without_materializing(self, auth_client, user, frozen_time):
         make_task(user, recurrence=daily(TODAY))
         frozen_time.move_to(NOW + timedelta(days=10))
 
@@ -293,3 +300,46 @@ class TestChangeFeed:
         body = sync(auth_client)
 
         assert [o["scheduled_for"] for o in body["changes"]["occurrences"]] == [TODAY.isoformat()]
+
+    def test_quiet_incremental_sync_sends_no_occurrences(self, auth_client, user, frozen_time):
+        make_task(user, recurrence=daily(TODAY))
+        frozen_time.shift(timedelta(minutes=5))  # outside the cursor overlap
+        cursor = sync(auth_client)["cursor"]
+        frozen_time.shift(timedelta(minutes=5))
+
+        changes = sync(auth_client, cursor=cursor)["changes"]
+
+        assert changes["occurrences"] == []
+        assert changes["replaced_occurrence_tasks"] == []
+
+    def test_dates_entering_the_window_are_delivered(self, auth_client, user, frozen_time):
+        task = make_task(user, recurrence=daily(TODAY))
+        frozen_time.shift(timedelta(minutes=5))  # outside the cursor overlap
+        cursor = sync(auth_client)["cursor"]
+        frozen_time.shift(timedelta(days=2))
+
+        changes = sync(auth_client, cursor=cursor)["changes"]
+
+        assert sorted(o["scheduled_for"] for o in changes["occurrences"]) == [
+            (TODAY + timedelta(days=31)).isoformat(),
+            (TODAY + timedelta(days=32)).isoformat(),
+        ]
+        assert str(task.id) not in changes["replaced_occurrence_tasks"]
+
+    def test_schedule_change_replaces_the_tasks_occurrences(self, auth_client, user, frozen_time):
+        task = make_task(user, recurrence=daily(TODAY))
+        frozen_time.shift(timedelta(minutes=5))  # outside the cursor overlap
+        cursor = sync(auth_client)["cursor"]
+        frozen_time.shift(timedelta(minutes=5))
+        auth_client.patch(
+            reverse("task-detail", args=[task.id]),
+            {"recurrence": {"frequency": "weekly", "weekdays": [0], "start_date": "2026-11-12"}},
+            format="json",
+        )
+
+        changes = sync(auth_client, cursor=cursor)["changes"]
+
+        assert changes["replaced_occurrence_tasks"] == [str(task.id)]
+        future = [o for o in changes["occurrences"] if o["scheduled_for"] > TODAY.isoformat()]
+        assert {date.fromisoformat(o["scheduled_for"]).weekday() for o in future} == {0}
+        assert {o["schedule_version"] for o in future} == {2}

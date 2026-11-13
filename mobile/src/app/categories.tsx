@@ -4,27 +4,38 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { ApiError, userFacingMessage } from '@/api/errors';
 import type { Category } from '@/api/types';
 import { Button } from '@/components/Button';
+import { ChoiceChips } from '@/components/ChoiceChips';
 import { confirmAction } from '@/components/confirmAction';
 import { EmptyState } from '@/components/StatusViews';
 import { Screen } from '@/components/Screen';
 import { TextField } from '@/components/TextField';
 import { CATEGORY_COLORS, colors, radius, spacing, typography } from '@/constants/theme';
 import { useCategories, useCategoryActions } from '@/features/categories/hooks';
+import { useCatalog, useCategorySkills, useSetCategorySkills } from '@/features/character/hooks';
 
 interface Draft {
   id: string | null;
   name: string;
   color: string;
+  /** RPG skills the category trains (owned by progression, not by the category). */
+  skills: string[];
 }
 
-const EMPTY_DRAFT: Draft = { id: null, name: '', color: CATEGORY_COLORS[0] };
+const EMPTY_DRAFT: Draft = { id: null, name: '', color: CATEGORY_COLORS[0], skills: [] };
 
 export default function CategoriesScreen() {
   const categories = useCategories().data ?? [];
   const actions = useCategoryActions();
+  const setSkills = useSetCategorySkills();
+  const catalog = useCatalog().data;
+  const skillsByCategory = new Map(
+    (useCategorySkills().data ?? []).map((row) => [row.category, row.skills]),
+  );
+  const skillNames = new Map((catalog?.skills ?? []).map((skill) => [skill.key, skill.name]));
+  const defaultSkill = catalog ? (skillNames.get(catalog.default_skill) ?? '') : '';
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
   const [error, setError] = useState<string | null>(null);
-  const saving = actions.create.isPending || actions.update.isPending;
+  const saving = actions.create.isPending || actions.update.isPending || setSkills.isPending;
 
   const save = () => {
     setError(null);
@@ -33,7 +44,13 @@ export default function CategoriesScreen() {
       setError('Enter a name.');
       return;
     }
-    const callbacks = { onSuccess: () => setDraft(EMPTY_DRAFT), onError: showError };
+    const callbacks = {
+      onSuccess: (category: Category) => {
+        setSkills.mutate({ category: category.id, skills: draft.skills }, { onError: showError });
+        setDraft(EMPTY_DRAFT);
+      },
+      onError: showError,
+    };
     if (draft.id) actions.update.mutate({ id: draft.id, ...input }, callbacks);
     else actions.create.mutate(input, callbacks);
   };
@@ -80,6 +97,21 @@ export default function CategoriesScreen() {
             />
           ))}
         </View>
+        {catalog ? (
+          <ChoiceChips
+            label={`Trains skills (none selected: ${defaultSkill})`}
+            options={catalog.skills.map((skill) => ({ value: skill.key, label: skill.name }))}
+            isSelected={(skill) => draft.skills.includes(skill)}
+            onPress={(skill) =>
+              setDraft({
+                ...draft,
+                skills: draft.skills.includes(skill)
+                  ? draft.skills.filter((selected) => selected !== skill)
+                  : [...draft.skills, skill],
+              })
+            }
+          />
+        ) : null}
         <Button label={draft.id ? 'Save' : 'Add category'} loading={saving} onPress={save} />
         {draft.id ? (
           <Button label="Cancel" variant="secondary" onPress={() => setDraft(EMPTY_DRAFT)} />
@@ -93,11 +125,26 @@ export default function CategoriesScreen() {
       {categories.map((category) => (
         <View key={category.id} style={styles.row}>
           <View style={[styles.dot, { backgroundColor: category.color }]} />
-          <Text style={styles.name}>{category.name}</Text>
+          <View style={styles.label}>
+            <Text style={styles.name}>{category.name}</Text>
+            {catalog ? (
+              <Text style={styles.hint}>
+                Trains:{' '}
+                {(skillsByCategory.get(category.id) ?? [])
+                  .map((skill) => skillNames.get(skill) ?? skill)
+                  .join(', ') || `${defaultSkill} (default)`}
+              </Text>
+            ) : null}
+          </View>
           <Pressable
             accessibilityRole="button"
             onPress={() =>
-              setDraft({ id: category.id, name: category.name, color: category.color })
+              setDraft({
+                id: category.id,
+                name: category.name,
+                color: category.color,
+                skills: skillsByCategory.get(category.id) ?? [],
+              })
             }
           >
             <Text style={styles.action}>Edit</Text>
@@ -134,7 +181,8 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
   },
   dot: { width: 14, height: 14, borderRadius: radius.pill },
-  name: { flex: 1, color: colors.text, fontSize: 16 },
+  label: { flex: 1 },
+  name: { color: colors.text, fontSize: 16 },
   action: { color: colors.primary, fontWeight: '600' },
   danger: { color: colors.danger },
 });

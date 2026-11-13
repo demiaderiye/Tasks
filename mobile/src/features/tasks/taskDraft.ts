@@ -6,10 +6,13 @@ import { z } from 'zod';
 
 import type { Frequency, IsoDate, Priority, Recurrence, Task, Uuid } from '@/api/types';
 import {
+  DEFAULT_REMINDER_REPEAT_MINUTES,
   DIFFICULTY_DEFAULT,
   DIFFICULTY_MAX,
   DIFFICULTY_MIN,
   MAX_RECURRENCE_INTERVAL,
+  REMINDER_REPEAT_INTERVAL_MAX_MINUTES,
+  REMINDER_REPEAT_INTERVAL_MIN_MINUTES,
   TITLE_MAX_LENGTH,
 } from '@/constants/tasks';
 import { fromIsoDate } from '@/lib/dates';
@@ -24,6 +27,8 @@ export interface TaskDraft {
   due_date: IsoDate | null;
   due_time: string | null;
   recurrence: Recurrence | null;
+  reminder_time: string | null;
+  reminder_repeat_interval_minutes: number | null;
 }
 
 export const taskFormSchema = z
@@ -42,8 +47,24 @@ export const taskFormSchema = z
     monthDay: z.number().int().min(1).max(31).nullable(),
     startDate: z.string(),
     endDate: z.string().nullable(),
+    reminderTime: z.string().nullable(),
+    /** "Remind again if not completed"; the interval only applies when this is on. */
+    repeatReminder: z.boolean(),
+    repeatIntervalMinutes: z
+      .number()
+      .int()
+      .min(REMINDER_REPEAT_INTERVAL_MIN_MINUTES)
+      .max(REMINDER_REPEAT_INTERVAL_MAX_MINUTES),
   })
   .superRefine((values, context) => {
+    // A reminder fires on an occurrence's date; an undated one-time task has none.
+    if (values.reminderTime !== null && values.scheduleType === 'once' && !values.dueDate) {
+      context.addIssue({
+        code: 'custom',
+        path: ['reminderTime'],
+        message: 'Set a due date to get a reminder.',
+      });
+    }
     if (values.scheduleType !== 'recurring') return;
     if (values.frequency === 'weekly' && values.weekdays.length === 0) {
       context.addIssue({ code: 'custom', path: ['weekdays'], message: 'Pick at least one day.' });
@@ -78,6 +99,9 @@ export function defaultFormValues(today: IsoDate): TaskFormValues {
     monthDay: fromIsoDate(today).getDate(),
     startDate: today,
     endDate: null,
+    reminderTime: null,
+    repeatReminder: false,
+    repeatIntervalMinutes: DEFAULT_REMINDER_REPEAT_MINUTES,
   };
 }
 
@@ -94,6 +118,9 @@ export function taskToFormValues(task: Task, today: IsoDate): TaskFormValues {
     scheduleType: recurrence ? 'recurring' : 'once',
     dueDate: task.due_date,
     dueTime: task.due_time ? task.due_time.slice(0, 5) : null,
+    reminderTime: task.reminder_time ? task.reminder_time.slice(0, 5) : null,
+    repeatReminder: task.reminder_repeat_interval_minutes !== null,
+    repeatIntervalMinutes: task.reminder_repeat_interval_minutes ?? defaults.repeatIntervalMinutes,
     ...(recurrence && {
       frequency: recurrence.frequency,
       interval: recurrence.interval,
@@ -116,6 +143,9 @@ export function formValuesToDraft(values: TaskFormValues): TaskDraft {
     due_date: isRecurring ? null : values.dueDate,
     due_time: values.dueTime,
     recurrence: isRecurring ? toRecurrence(values) : null,
+    reminder_time: values.reminderTime,
+    reminder_repeat_interval_minutes:
+      values.reminderTime !== null && values.repeatReminder ? values.repeatIntervalMinutes : null,
   };
 }
 
@@ -145,7 +175,8 @@ export function changedFields(task: Task, draft: TaskDraft): Partial<TaskDraft> 
 
 function isSameValue(current: unknown, next: unknown, key: keyof TaskDraft): boolean {
   // The API returns times as HH:MM:SS while the form produces HH:MM.
-  if (key === 'due_time' && typeof current === 'string' && typeof next === 'string') {
+  const isTime = key === 'due_time' || key === 'reminder_time';
+  if (isTime && typeof current === 'string' && typeof next === 'string') {
     return current.slice(0, 5) === next.slice(0, 5);
   }
   return JSON.stringify(current) === JSON.stringify(next);

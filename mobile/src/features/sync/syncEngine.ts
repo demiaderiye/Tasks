@@ -10,9 +10,10 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { apiRequest } from '@/api/client';
-import type { SyncResponse } from '@/api/types';
+import type { RewardSummary, SyncResponse } from '@/api/types';
 import {
   deleteRowsMissingFromServer,
+  deleteTaskOccurrences,
   replaceCategories,
   upsertOccurrence,
   upsertTask,
@@ -34,8 +35,14 @@ const MAX_ROUNDS = 10;
 const CURSOR_KEY = 'sync.cursor';
 export const LAST_SYNCED_KEY = 'sync.lastSyncedAt';
 
-export async function synchronize(db: SQLiteDatabase): Promise<SyncNotice[]> {
+export interface SyncOutcome {
+  notices: SyncNotice[];
+  confirmedRewards: RewardSummary[];
+}
+
+export async function synchronize(db: SQLiteDatabase): Promise<SyncOutcome> {
   const notices: SyncNotice[] = [];
+  const confirmedRewards: RewardSummary[] = [];
   let fullResync = (await getMeta(db, CURSOR_KEY)) === null;
 
   for (let round = 0; round < MAX_ROUNDS; round += 1) {
@@ -44,6 +51,7 @@ export async function synchronize(db: SQLiteDatabase): Promise<SyncNotice[]> {
     const summary = summarizeResults(response.results, entries);
     await applyResponse(db, response, summary, fullResync);
     notices.push(...summary.notices);
+    confirmedRewards.push(...summary.confirmedRewards);
 
     if (summary.needsFullResync && !fullResync) {
       fullResync = true;
@@ -52,7 +60,7 @@ export async function synchronize(db: SQLiteDatabase): Promise<SyncNotice[]> {
     fullResync = false;
     if ((await readSendableEntries(db, 1)).length === 0) break;
   }
-  return notices;
+  return { notices, confirmedRewards };
 }
 
 async function sendBatch(
@@ -95,6 +103,9 @@ async function applyResponse(
     }
 
     const pending = await pendingEntityIds(txn);
+    // A schedule revision can drop or add any of a task's occurrences, so the server's
+    // set replaces the local one (except rows with operations still queued).
+    await deleteTaskOccurrences(txn, response.changes.replaced_occurrence_tasks ?? [], pending);
     // Result entities first, then the change feed, which was read after the operations
     // were applied and is therefore at least as fresh.
     for (const task of [...summary.serverTasks, ...response.changes.tasks]) {

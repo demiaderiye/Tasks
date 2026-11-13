@@ -1,7 +1,11 @@
-"""Task commands: create, update, archive. Occurrence placement is delegated to
-``apps.tasks.scheduling``; completion lives in ``apps.tasks.completion``."""
+"""Task commands: create, update (including schedule revisions), archive.
 
-from dataclasses import dataclass, replace
+Occurrences are virtual, so no command materializes or cancels occurrence rows. A
+schedule change appends a ``TaskSchedule`` version; history (earlier versions and every
+completion) is never rewritten. Completion lives in ``apps.tasks.completion``.
+"""
+
+from dataclasses import dataclass
 from datetime import date, time
 from uuid import UUID
 
@@ -9,10 +13,10 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.accounts.models import User
-from apps.tasks.exceptions import ScheduleTypeChangeError
-from apps.tasks.models import Task, TaskCategory, TaskRecurrenceRule
+from apps.tasks.models import LegacyTaskOccurrence, Task, TaskCategory, TaskSchedule
 from apps.tasks.recurrence import Frequency
-from apps.tasks.scheduling import apply_schedule_change, create_initial_occurrences, user_today
+from apps.tasks.scheduling import user_today
+from apps.tasks.timeline import ScheduleKind
 
 
 @dataclass(frozen=True)
@@ -37,6 +41,8 @@ class TaskInput:
     due_date: date | None
     due_time: time | None
     recurrence: RecurrenceInput | None
+    reminder_time: time | None = None
+    reminder_repeat_interval_minutes: int | None = None
 
 
 @dataclass(frozen=True)
@@ -44,18 +50,23 @@ class ClientIdentifiers:
     """IDs generated on the device so offline-created rows keep their identity."""
 
     task_id: UUID | None = None
-    # One-time tasks only: lets an offline client complete the task before first sync.
+    # Old clients only (before virtual occurrences): the ID they gave the one-time
+    # task's occurrence, which they later send to complete it. Stored as a legacy alias.
     occurrence_id: UUID | None = None
 
 
-def recurrence_input_from_rule(rule: TaskRecurrenceRule) -> RecurrenceInput:
+def recurrence_input_from_schedule(schedule: TaskSchedule) -> RecurrenceInput | None:
+    if schedule.kind != ScheduleKind.RECURRING:
+        return None
+    if not schedule.frequency or schedule.start_date is None:
+        raise ValueError(f"Recurring schedule {schedule.id} lacks frequency or start date.")
     return RecurrenceInput(
-        frequency=Frequency(rule.frequency),
-        start_date=rule.start_date,
-        interval=rule.interval,
-        weekdays=tuple(sorted(rule.weekdays)),
-        month_day=rule.month_day,
-        end_date=rule.end_date,
+        frequency=Frequency(schedule.frequency),
+        start_date=schedule.start_date,
+        interval=schedule.interval,
+        weekdays=tuple(sorted(schedule.weekdays)),
+        month_day=schedule.month_day,
+        end_date=schedule.end_date,
     )
 
 
@@ -64,38 +75,32 @@ def create_task(
     user: User, task_input: TaskInput, client_ids: ClientIdentifiers | None = None
 ) -> Task:
     ids = client_ids or ClientIdentifiers()
-    task = Task(user=user, timezone=user.settings.timezone)
+    task = Task(user=user)
     if ids.task_id is not None:
         task.id = ids.task_id
     _assign_fields(task, task_input)
     # force_insert: a client-supplied ID that already exists must fail loudly (409),
     # never silently update someone's existing row.
     task.save(force_insert=True)
-    if task_input.recurrence is not None:
-        _save_recurrence_rule(task, task_input.recurrence)
-    create_initial_occurrences(task, user_today(user), ids.occurrence_id)
+    _add_schedule_version(task, task_input, version=1, effective_from=user_today(user))
+    if ids.occurrence_id is not None and task_input.recurrence is None:
+        LegacyTaskOccurrence.objects.create(
+            id=ids.occurrence_id, task=task, scheduled_for=task_input.due_date
+        )
     return task
 
 
 @transaction.atomic
 def update_task(task: Task, task_input: TaskInput) -> Task:
-    if task.is_recurring != (task_input.recurrence is not None):
-        # Switching schedule type would leave the old occurrences with ambiguous meaning
-        # (are past one-time rows "missed"?). Users create a new task instead.
-        raise ScheduleTypeChangeError(
-            "A task cannot switch between one-time and recurring. Create a new task instead."
-        )
-    schedule_changed = _schedule_differs(task, task_input)
-    _assign_fields(task, task_input)
-    if schedule_changed:
-        task.timezone = task.user.settings.timezone
-    task.save()
-
-    if schedule_changed:
-        if task_input.recurrence is not None:
-            _save_recurrence_rule(task, task_input.recurrence)
-        apply_schedule_change(task, user_today(task.user))
-    return task
+    # The task row lock serializes schedule revisions with completions (which take the
+    # same lock), so a completion is always judged against a consistent set of versions.
+    locked = Task.objects.select_for_update().get(pk=task.pk)
+    current = TaskSchedule.objects.get(task=locked, effective_until__isnull=True)
+    _assign_fields(locked, task_input)
+    locked.save()
+    if _schedule_differs(current, task_input):
+        _revise_schedule(locked, current, task_input)
+    return locked
 
 
 @transaction.atomic
@@ -104,10 +109,6 @@ def set_task_archived(task: Task, *, archived: bool) -> Task:
         return task  # Already in the requested state; archiving is idempotent.
     task.is_active = not archived
     task.save(update_fields=["is_active", "updated_at"])
-    if not archived and task.is_recurring:
-        # Restart generation from today so the archived period is not backfilled as a
-        # wall of missed occurrences.
-        apply_schedule_change(task, user_today(task.user))
     return task
 
 
@@ -119,35 +120,72 @@ def delete_category(category: TaskCategory) -> None:
     category.delete()
 
 
+def _revise_schedule(task: Task, current: TaskSchedule, task_input: TaskInput) -> None:
+    """Close the current version and append the new one, effective from local today.
+
+    Changes are prospective: earlier dates keep the version that governed them, so past
+    and overdue instances (and every completion) keep their meaning. A same-day revision
+    leaves the closed version with an empty range, which is allowed.
+    """
+    # max(): a user who travelled west can be "earlier" than the current version's start;
+    # ranges must stay ordered and non-overlapping.
+    effective_from = max(user_today(task.user), current.effective_from)
+    current.effective_until = effective_from
+    current.save(update_fields=["effective_until"])
+    _add_schedule_version(
+        task, task_input, version=current.version + 1, effective_from=effective_from
+    )
+
+
+def _add_schedule_version(
+    task: Task, task_input: TaskInput, *, version: int, effective_from: date
+) -> TaskSchedule:
+    recurrence = task_input.recurrence
+    schedule = TaskSchedule(
+        task=task,
+        version=version,
+        # Captured per version: a later user timezone change does not move past dates.
+        timezone=task.user.settings.timezone,
+        due_time=task_input.due_time,
+        effective_from=effective_from,
+    )
+    if recurrence is None:
+        schedule.kind = ScheduleKind.ONE_TIME
+        schedule.due_date = task_input.due_date
+    else:
+        schedule.kind = ScheduleKind.RECURRING
+        schedule.frequency = recurrence.frequency
+        schedule.interval = recurrence.interval
+        schedule.weekdays = sorted(recurrence.weekdays)
+        schedule.month_day = recurrence.month_day
+        schedule.start_date = recurrence.start_date
+        schedule.end_date = recurrence.end_date
+    schedule.save()
+    return schedule
+
+
 def _assign_fields(task: Task, task_input: TaskInput) -> None:
     task.title = task_input.title
     task.description = task_input.description
     task.category = task_input.category
     task.priority = task_input.priority
     task.difficulty = task_input.difficulty
-    task.due_date = task_input.due_date
-    task.due_time = task_input.due_time
+    task.reminder_time = task_input.reminder_time
+    task.reminder_repeat_interval_minutes = task_input.reminder_repeat_interval_minutes
 
 
-def _save_recurrence_rule(task: Task, recurrence: RecurrenceInput) -> None:
-    rule = getattr(task, "recurrence_rule", None) or TaskRecurrenceRule(task=task)
-    rule.frequency = recurrence.frequency
-    rule.interval = recurrence.interval
-    rule.weekdays = sorted(recurrence.weekdays)
-    rule.month_day = recurrence.month_day
-    rule.start_date = recurrence.start_date
-    rule.end_date = recurrence.end_date
-    # Real value is set when the window is (re)started by the scheduler.
-    rule.generated_until = recurrence.start_date
-    rule.save()
-    task.recurrence_rule = rule
-
-
-def _schedule_differs(task: Task, task_input: TaskInput) -> bool:
-    if (task.due_date, task.due_time) != (task_input.due_date, task_input.due_time):
+def _schedule_differs(current: TaskSchedule, task_input: TaskInput) -> bool:
+    if current.due_time != task_input.due_time:
         return True
-    if task_input.recurrence is None:
-        return False
-    current = recurrence_input_from_rule(task.recurrence_rule)
-    desired = replace(task_input.recurrence, weekdays=tuple(sorted(task_input.recurrence.weekdays)))
-    return current != desired
+    desired_recurrence = task_input.recurrence
+    if desired_recurrence is None:
+        return current.kind != ScheduleKind.ONE_TIME or current.due_date != task_input.due_date
+    normalized = RecurrenceInput(
+        frequency=desired_recurrence.frequency,
+        start_date=desired_recurrence.start_date,
+        interval=desired_recurrence.interval,
+        weekdays=tuple(sorted(desired_recurrence.weekdays)),
+        month_day=desired_recurrence.month_day,
+        end_date=desired_recurrence.end_date,
+    )
+    return recurrence_input_from_schedule(current) != normalized

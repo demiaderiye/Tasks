@@ -1,6 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useController, useForm, useWatch, type Control } from 'react-hook-form';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Switch, Text, View } from 'react-native';
 
 import type { Category } from '@/api/types';
 import { Button } from '@/components/Button';
@@ -13,7 +13,9 @@ import {
   DIFFICULTY_MAX,
   DIFFICULTY_MIN,
   FREQUENCY_LABELS,
+  MAX_REMINDER_REPEATS,
   PRIORITY_LABELS,
+  REMINDER_REPEAT_OPTIONS,
   WEEKDAY_SHORT_LABELS,
 } from '@/constants/tasks';
 import { colors, spacing } from '@/constants/theme';
@@ -23,8 +25,8 @@ import { taskFormSchema, type TaskFormValues } from '../taskDraft';
 interface TaskFormProps {
   initialValues: TaskFormValues;
   categories: Category[];
-  /** Schedule type cannot change after creation (backend rule). */
-  scheduleTypeLocked: boolean;
+  /** Editing an existing task: explain how schedule changes apply. */
+  isEditing: boolean;
   submitLabel: string;
   submitting: boolean;
   onSubmit: (values: TaskFormValues) => void;
@@ -43,11 +45,15 @@ const frequencyOptions = (['daily', 'weekly', 'monthly'] as const).map((value) =
   label: FREQUENCY_LABELS[value],
 }));
 const weekdayOptions = WEEKDAY_SHORT_LABELS.map((label, value) => ({ value, label }));
+const repeatOptions = REMINDER_REPEAT_OPTIONS.map((minutes) => ({
+  value: minutes,
+  label: minutes < 60 ? `${minutes} min` : `${minutes / 60} h`,
+}));
 
 export function TaskForm({
   initialValues,
   categories,
-  scheduleTypeLocked,
+  isEditing,
   submitLabel,
   submitting,
   onSubmit,
@@ -86,15 +92,15 @@ export function TaskForm({
         control={control}
         name="scheduleType"
         label="Repeats"
-        disabled={scheduleTypeLocked}
         options={[
           { value: 'once', label: 'One time' },
           { value: 'recurring', label: 'Recurring' },
         ]}
       />
-      {scheduleTypeLocked ? (
+      {isEditing ? (
         <Text style={styles.hint}>
-          To change between one-time and recurring, create a new task.
+          Schedule changes, including switching between one-time and recurring, apply from today.
+          Past completions and the rewards they earned are kept.
         </Text>
       ) : null}
       {scheduleType === 'once' ? (
@@ -103,6 +109,9 @@ export function TaskForm({
         <RecurrenceFields control={control} />
       )}
       <DateField control={control} name="dueTime" label="Due time" mode="time" />
+
+      <Text style={styles.section}>Reminder</Text>
+      <ReminderFields control={control} />
 
       <Button label={submitLabel} loading={submitting} onPress={handleSubmit(onSubmit)} />
     </View>
@@ -139,6 +148,48 @@ function RecurrenceFields({ control }: { control: Control<TaskFormValues> }) {
       {frequency === 'monthly' ? <MonthDayField control={control} /> : null}
       <DateField control={control} name="startDate" label="Starts" clearable={false} />
       <DateField control={control} name="endDate" label="Ends (optional)" />
+    </>
+  );
+}
+
+function ReminderFields({ control }: { control: Control<TaskFormValues> }) {
+  const reminderTime = useWatch({ control, name: 'reminderTime' });
+  const repeat = useController({ control, name: 'repeatReminder' });
+  const interval = useController({ control, name: 'repeatIntervalMinutes' });
+  return (
+    <>
+      <DateField control={control} name="reminderTime" label="Remind me at" mode="time" />
+      {reminderTime !== null ? (
+        <>
+          <View style={styles.switchRow}>
+            <Text style={styles.switchLabel}>Remind again if not completed</Text>
+            <Switch
+              accessibilityLabel="Remind again if not completed"
+              value={repeat.field.value}
+              onValueChange={repeat.field.onChange}
+            />
+          </View>
+          {repeat.field.value ? (
+            <>
+              <ChoiceChips
+                label="Repeat every"
+                options={repeatOptions}
+                isSelected={(minutes) => interval.field.value === minutes}
+                onPress={interval.field.onChange}
+                error={interval.fieldState.error?.message}
+              />
+              <Text style={styles.hint}>
+                Repeats until you complete it, the day ends, or {MAX_REMINDER_REPEATS} more
+                reminders have gone off.
+              </Text>
+            </>
+          ) : null}
+        </>
+      ) : (
+        <Text style={styles.hint}>
+          No reminder. Reminders need a due date or a recurring schedule.
+        </Text>
+      )}
     </>
   );
 }
@@ -212,7 +263,7 @@ function DateField({
   clearable = true,
 }: {
   control: Control<TaskFormValues>;
-  name: 'dueDate' | 'dueTime' | 'startDate' | 'endDate';
+  name: 'dueDate' | 'dueTime' | 'startDate' | 'endDate' | 'reminderTime';
   label: string;
   mode?: 'date' | 'time';
   clearable?: boolean;
@@ -234,4 +285,6 @@ const styles = StyleSheet.create({
   form: { gap: spacing.lg },
   section: { color: colors.text, fontSize: 17, fontWeight: '700', marginTop: spacing.sm },
   hint: { color: colors.textMuted, fontSize: 13 },
+  switchRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  switchLabel: { color: colors.text, fontWeight: '600', flex: 1 },
 });

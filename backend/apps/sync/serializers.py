@@ -2,6 +2,7 @@ from typing import Any
 
 from rest_framework import serializers
 
+from apps.progression.serializers import RewardSummarySerializer
 from apps.sync import config
 from apps.sync.models import OperationStatus, OperationType
 from apps.sync.operations import IncomingOperation
@@ -42,12 +43,22 @@ class OperationResultSerializer(serializers.Serializer[dict[str, Any]]):
     entity = serializers.JSONField(allow_null=True)
     error = serializers.JSONField(allow_null=True)
     replayed = serializers.BooleanField(default=False)
+    # Results stored before Phase 2 have no "rewards" key; the default covers them.
+    rewards = RewardSummarySerializer(
+        allow_null=True,
+        default=None,
+        help_text="Confirmed reward (occurrence.complete) or reversal (occurrence.reopen).",
+    )
 
 
 class ChangesSerializer(serializers.Serializer[dict[str, Any]]):
     categories = CategorySerializer(many=True)
     tasks = TaskSerializer(many=True)
     occurrences = OccurrenceSerializer(many=True)
+    replaced_occurrence_tasks = serializers.ListField(
+        child=serializers.UUIDField(),
+        help_text="Drop non-pending local occurrences of these tasks before upserting.",
+    )
 
 
 class SyncResponseSerializer(serializers.Serializer[dict[str, Any]]):

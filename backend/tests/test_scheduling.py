@@ -1,182 +1,241 @@
+"""Schedule versions, virtual occurrences and schedule conversion (against PostgreSQL)."""
+
 from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 
 import pytest
 import time_machine
-from django.core.management import call_command
+from django.db import IntegrityError, transaction
 
-from apps.tasks import config
 from apps.tasks.completion import CompletionRequest, complete_occurrence
-from apps.tasks.models import TaskOccurrence
-from apps.tasks.scheduling import (
-    compute_due_at,
-    extend_all_windows,
-    extend_windows_for_user,
-    local_today,
-)
-from apps.tasks.services import (
-    TaskInput,
-    recurrence_input_from_rule,
-    set_task_archived,
-    update_task,
-)
+from apps.tasks.models import LegacyTaskOccurrence, Task, TaskCompletion, TaskSchedule
+from apps.tasks.occurrences import occurrences_between
+from apps.tasks.scheduling import compute_due_at, local_today, timeline_for
+from apps.tasks.services import TaskInput, recurrence_input_from_schedule, update_task
 from tests.conftest import NOW, TODAY
-from tests.factories import BASE_TASK_INPUT, daily, make_task, weekly
+from tests.factories import BASE_TASK_INPUT, daily, make_task, occurrence_key, weekly
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("frozen_time")]
 
 
-def live_dates(task) -> list[date]:
-    return list(
-        task.occurrences.filter(is_cancelled=False)
-        .order_by("scheduled_for")
-        .values_list("scheduled_for", flat=True)
-    )
+def fresh(task: Task) -> Task:
+    return Task.objects.prefetch_related("schedules").get(pk=task.pk)
 
 
-def task_input_for(task, **overrides) -> TaskInput:
+def dates(task: Task, first: date, last: date) -> list[date]:
+    return [i.scheduled_for for i in timeline_for(fresh(task)).instances_between(first, last)]
+
+
+def task_input_for(task: Task, **overrides: object) -> TaskInput:
+    current = fresh(task).current_schedule
     base = replace(
         BASE_TASK_INPUT,
         title=task.title,
-        due_time=task.due_time,
-        recurrence=recurrence_input_from_rule(task.recurrence_rule) if task.is_recurring else None,
+        due_date=current.due_date,
+        due_time=current.due_time,
+        recurrence=recurrence_input_from_schedule(current),
     )
     return replace(base, **overrides)
 
 
-class TestWindow:
-    def test_daily_task_fills_window_from_today(self, user):
+def complete(user, task, day=None, **kwargs):
+    return complete_occurrence(user, CompletionRequest(occurrence_key(task, day), **kwargs))
+
+
+class TestVirtualOccurrences:
+    def test_daily_task_generates_from_today_without_any_rows(self, user):
         task = make_task(user, recurrence=daily(TODAY - timedelta(days=10)))
 
-        dates = live_dates(task)
+        found = dates(task, TODAY - timedelta(days=5), TODAY + timedelta(days=2))
 
         # Never fabricates past occurrences before the schedule existed.
-        assert dates[0] == TODAY
-        assert dates[-1] == TODAY + timedelta(days=config.OCCURRENCE_WINDOW_DAYS)
+        assert found == [TODAY, TODAY + timedelta(days=1), TODAY + timedelta(days=2)]
+        assert not LegacyTaskOccurrence.objects.exists()
 
-    def test_future_start_date_is_respected(self, user):
+    def test_future_start_and_end_dates_are_respected(self, user):
         start = TODAY + timedelta(days=5)
+        task = make_task(user, recurrence=daily(start, end_date=start + timedelta(days=2)))
 
-        task = make_task(user, recurrence=daily(start))
+        assert dates(task, TODAY, TODAY + timedelta(days=60)) == [
+            start,
+            start + timedelta(days=1),
+            start + timedelta(days=2),
+        ]
 
-        assert live_dates(task)[0] == start
-
-    def test_end_date_stops_generation(self, user):
-        task = make_task(user, recurrence=daily(TODAY, end_date=TODAY + timedelta(days=2)))
-
-        assert len(live_dates(task)) == 3
-        assert extend_windows_for_user(user) == 0
-
-    def test_extension_is_idempotent(self, user):
+    def test_occurrences_exist_far_ahead_without_extension_jobs(self, user, frozen_time):
         task = make_task(user, recurrence=daily(TODAY))
-        rule = task.recurrence_rule
-        rule.generated_until = TODAY  # simulate lost bookkeeping
-        rule.save()
+        frozen_time.move_to(NOW + timedelta(days=400))
 
-        extend_windows_for_user(user)
-        extend_windows_for_user(user)
+        later = TODAY + timedelta(days=400)
 
-        dates = live_dates(task)
-        assert len(dates) == len(set(dates))
+        assert dates(task, later, later) == [later]
+        assert TaskSchedule.objects.count() == 1
 
-    def test_gap_is_backfilled_so_missed_days_exist(self, user, frozen_time):
+    def test_large_ranges_are_computed_not_stored(self, user):
         task = make_task(user, recurrence=daily(TODAY))
-        frozen_time.move_to(NOW + timedelta(days=45))
 
-        extend_windows_for_user(user)
+        found = occurrences_between([fresh(task)], TODAY, TODAY + timedelta(days=365), TODAY)
 
-        dates = live_dates(task)
-        expected_days = 45 + config.OCCURRENCE_WINDOW_DAYS + 1
-        assert dates == [TODAY + timedelta(days=n) for n in range(expected_days)]
+        assert len(found) == 366
+        assert len({o.id for o in found}) == 366  # no duplicate virtual occurrences
+        assert not LegacyTaskOccurrence.objects.exists()
 
-    def test_archived_tasks_are_not_extended(self, user, frozen_time):
+
+class TestScheduleVersions:
+    def test_change_appends_a_version_effective_today(self, user):
         task = make_task(user, recurrence=daily(TODAY))
-        set_task_archived(task, archived=True)
-        frozen_time.move_to(NOW + timedelta(days=40))
 
-        assert extend_windows_for_user(user) == 0
-
-    def test_unarchive_restarts_from_today_without_backfill(self, user, frozen_time):
-        task = make_task(user, recurrence=daily(TODAY))
-        set_task_archived(task, archived=True)
-        frozen_time.move_to(NOW + timedelta(days=60))
-
-        set_task_archived(task, archived=False)
-
-        dates = live_dates(task)
-        gap = [d for d in dates if TODAY + timedelta(days=31) <= d < TODAY + timedelta(days=60)]
-        assert gap == []
-        assert dates[-1] == TODAY + timedelta(days=60 + config.OCCURRENCE_WINDOW_DAYS)
-
-    def test_management_command_extends_all_users(self, user, other_user, frozen_time):
-        make_task(user, recurrence=daily(TODAY))
-        make_task(other_user, recurrence=daily(TODAY))
-        frozen_time.move_to(NOW + timedelta(days=3))
-
-        call_command("extend_occurrence_windows")
-
-        assert extend_all_windows() == 0
-        latest = TaskOccurrence.objects.order_by("-scheduled_for").first()
-        assert latest.scheduled_for == TODAY + timedelta(days=3 + config.OCCURRENCE_WINDOW_DAYS)
-
-
-class TestRuleChanges:
-    def test_change_cancels_dropped_future_dates_and_keeps_history(self, user, frozen_time):
-        # Mon/Wed/Fri, starting a week ago so there is history.
-        frozen_time.move_to(NOW - timedelta(days=7))
-        task = make_task(user, recurrence=weekly(TODAY - timedelta(days=7), (0, 2, 4)))
-        frozen_time.move_to(NOW)
-        past = task.occurrences.filter(scheduled_for__lt=TODAY)
-        past_ids = set(past.values_list("id", flat=True))
-
-        update_task(task, task_input_for(task, recurrence=weekly(TODAY, (1, 3))))
-
-        live = live_dates(task)
-        assert all(d.weekday() in (1, 3) for d in live if d >= TODAY)
-        assert (
-            set(task.occurrences.filter(scheduled_for__lt=TODAY).values_list("id", flat=True))
-            == past_ids
-        )
-        assert not task.occurrences.filter(scheduled_for__lt=TODAY, is_cancelled=True).exists()
-        assert task.occurrences.filter(scheduled_for__gt=TODAY, is_cancelled=True).exists()
-
-    def test_completed_today_survives_rule_change(self, user):
-        task = make_task(user, recurrence=daily(TODAY))
-        today_occurrence = task.occurrences.get(scheduled_for=TODAY)
-        complete_occurrence(user, CompletionRequest(today_occurrence.id))
-
-        # New rule no longer includes Thursdays.
         update_task(task, task_input_for(task, recurrence=weekly(TODAY, (0,))))
 
-        today_occurrence.refresh_from_db()
-        assert today_occurrence.is_cancelled is False
+        first, second = TaskSchedule.objects.filter(task=task).order_by("version")
+        assert (first.effective_from, first.effective_until) == (TODAY, TODAY)
+        assert (second.version, second.effective_from, second.effective_until) == (2, TODAY, None)
 
-    def test_rule_change_back_and_forth_creates_fresh_rows(self, user):
+    def test_versions_hand_over_at_the_change_date(self, user, frozen_time):
+        frozen_time.move_to(NOW - timedelta(days=3))
+        task = make_task(user, recurrence=daily(TODAY - timedelta(days=3)))
+        frozen_time.move_to(NOW)
+
+        update_task(task, task_input_for(task, recurrence=weekly(TODAY, (0,))))
+
+        # Daily before today (old version), Mondays from today (new version).
+        assert dates(task, TODAY - timedelta(days=3), TODAY + timedelta(days=7)) == [
+            TODAY - timedelta(days=3),
+            TODAY - timedelta(days=2),
+            TODAY - timedelta(days=1),
+            date(2026, 11, 16),
+        ]
+
+    def test_non_schedule_edit_creates_no_version(self, user):
         task = make_task(user, recurrence=daily(TODAY))
-        tomorrow = TODAY + timedelta(days=1)
 
-        update_task(task, task_input_for(task, recurrence=daily(TODAY, interval=2)))
-        update_task(task, task_input_for(task, recurrence=daily(TODAY)))
+        update_task(task, task_input_for(task, title="Renamed", difficulty=5))
 
-        rows = task.occurrences.filter(scheduled_for=tomorrow)
-        assert rows.filter(is_cancelled=True).count() == 1
-        assert rows.filter(is_cancelled=False).count() == 1
+        assert TaskSchedule.objects.filter(task=task).count() == 1
 
-    def test_due_time_change_recomputes_pending_due_at(self, user):
+    def test_rapid_revisions_on_one_day_leave_empty_versions(self, user):
+        task = make_task(user, recurrence=daily(TODAY))
+
+        for interval in (2, 3, 1):
+            update_task(task, task_input_for(task, recurrence=daily(TODAY, interval=interval)))
+
+        versions = list(TaskSchedule.objects.filter(task=task).order_by("version"))
+        assert [v.version for v in versions] == [1, 2, 3, 4]
+        assert all(v.effective_from == v.effective_until for v in versions[:-1])
+        assert dates(task, TODAY, TODAY + timedelta(days=1)) == [TODAY, TODAY + timedelta(days=1)]
+
+    def test_due_time_change_moves_future_due_at_only(self, user):
         task = make_task(user, recurrence=daily(TODAY), due_time=time(9, 0))
 
         update_task(task, task_input_for(task, due_time=time(18, 30)))
 
-        occurrence = task.occurrences.get(scheduled_for=TODAY)
-        assert occurrence.due_at == datetime(2026, 11, 12, 18, 30, tzinfo=UTC)
+        today = occurrences_between([fresh(task)], TODAY, TODAY, TODAY)[0]
+        assert today.due_at == datetime(2026, 11, 12, 18, 30, tzinfo=UTC)
+        assert today.schedule_version == 2
 
-    def test_non_schedule_edit_does_not_touch_occurrences(self, user):
+    def test_database_rejects_overlapping_versions(self, user):
         task = make_task(user, recurrence=daily(TODAY))
-        before = dict(task.occurrences.values_list("id", "updated_at"))
+        TaskSchedule.objects.filter(task=task).update(effective_until=TODAY + timedelta(days=5))
 
-        update_task(task, task_input_for(task, title="Renamed"))
+        with pytest.raises(IntegrityError), transaction.atomic():
+            TaskSchedule.objects.create(
+                task=task,
+                version=2,
+                kind="recurring",
+                timezone="UTC",
+                frequency="daily",
+                start_date=TODAY,
+                effective_from=TODAY + timedelta(days=2),
+            )
 
-        assert dict(task.occurrences.values_list("id", "updated_at")) == before
+    def test_database_rejects_two_current_versions(self, user):
+        task = make_task(user, due_date=TODAY)
+
+        with pytest.raises(IntegrityError), transaction.atomic():
+            TaskSchedule.objects.create(
+                task=task, version=2, kind="one_time", timezone="UTC", effective_from=TODAY
+            )
+
+    def test_database_rejects_inconsistent_kind_fields(self, user):
+        task = make_task(user, due_date=TODAY)
+        TaskSchedule.objects.filter(task=task).update(effective_until=TODAY)
+
+        with pytest.raises(IntegrityError), transaction.atomic():
+            TaskSchedule.objects.create(
+                task=task,
+                version=2,
+                kind="recurring",
+                timezone="UTC",
+                frequency="",
+                effective_from=TODAY,
+            )
+
+
+class TestConversions:
+    @pytest.mark.parametrize(
+        ("before", "after"),
+        [
+            ({"due_date": TODAY}, {"recurrence": daily(TODAY)}),
+            ({"recurrence": daily(TODAY)}, {"due_date": TODAY + timedelta(days=3)}),
+            ({"recurrence": daily(TODAY)}, {"recurrence": weekly(TODAY, (0, 2))}),
+            ({"recurrence": weekly(TODAY, (3,))}, {"recurrence": daily(TODAY)}),
+            ({"recurrence": weekly(TODAY, (3,))}, {"recurrence": daily(TODAY, interval=30)}),
+        ],
+    )
+    def test_conversion_keeps_task_id_and_completion_history(self, user, before, after):
+        task = make_task(user, **before)
+        done = complete(user, task, TODAY).completion
+
+        updated = update_task(task, task_input_for(task, **{"due_date": None, **after}))
+
+        assert updated.id == task.id
+        done.refresh_from_db()
+        assert (done.reopened_at, done.schedule.version) == (None, 1)
+        assert TaskCompletion.objects.filter(task=task).count() == 1
+
+    def test_today_completion_survives_a_change_that_drops_today(self, user):
+        task = make_task(user, recurrence=daily(TODAY))
+        complete(user, task, TODAY)
+
+        update_task(task, task_input_for(task, recurrence=weekly(TODAY, (0,))))
+
+        today = occurrences_between([fresh(task)], TODAY, TODAY, TODAY)
+        # Shown as history: completed, still attributed to the version that generated it.
+        assert [(o.id, o.schedule_version, o.completion is not None) for o in today] == [
+            (occurrence_key(task, TODAY), 1, True)
+        ]
+
+    def test_one_time_completed_today_then_daily_does_not_double_today(self, user):
+        task = make_task(user, due_date=TODAY)
+        complete(user, task, TODAY)
+
+        update_task(task, task_input_for(task, due_date=None, recurrence=daily(TODAY)))
+        retry = complete(user, task, TODAY)
+
+        assert retry.created is False  # same logical instance (task, date)
+        assert TaskCompletion.objects.filter(task=task).count() == 1
+
+    def test_overdue_one_time_stays_overdue_after_converting_to_recurring(self, user, frozen_time):
+        frozen_time.move_to(NOW - timedelta(days=5))
+        task = make_task(user, due_date=TODAY - timedelta(days=5))
+        frozen_time.move_to(NOW)
+
+        update_task(task, task_input_for(task, due_date=None, recurrence=weekly(TODAY, (0,))))
+        late = complete(user, task, TODAY - timedelta(days=5))
+
+        assert late.created
+        assert late.completion.schedule.version == 1
+
+    def test_undated_one_time_returning_after_recurring_is_a_new_instance(self, user):
+        task = make_task(user)  # undated: key undated:1
+        complete(user, task)
+        update_task(task, task_input_for(task, recurrence=daily(TODAY)))
+        update_task(task, task_input_for(task, recurrence=None, due_date=None))
+
+        again = complete_occurrence(user, CompletionRequest(occurrence_key(task, segment=3)))
+
+        assert again.created
+        assert TaskCompletion.objects.filter(task=task, reopened_at__isnull=True).count() == 2
 
 
 class TestTimezones:
@@ -200,20 +259,32 @@ class TestTimezones:
 
         assert due_at.astimezone(UTC) == datetime(2026, 3, 8, 8, 30, tzinfo=UTC)
 
-    def test_task_captures_user_timezone(self, user):
+    def test_schedule_version_captures_user_timezone(self, user):
         user.settings.timezone = "Asia/Tokyo"
         user.settings.save()
 
         task = make_task(user, due_date=TODAY, due_time=time(9, 0))
 
-        assert task.timezone == "Asia/Tokyo"
-        assert task.occurrences.get().due_at == datetime(2026, 11, 12, 0, 0, tzinfo=UTC)
+        occurrence = occurrences_between([fresh(task)], TODAY, TODAY, TODAY)[0]
+        assert fresh(task).timezone == "Asia/Tokyo"
+        assert occurrence.due_at == datetime(2026, 11, 12, 0, 0, tzinfo=UTC)
 
-    def test_window_uses_users_local_today(self, user):
+    def test_timezone_change_applies_prospectively(self, user):
+        task = make_task(user, recurrence=daily(TODAY), due_time=time(9, 0))
+        user.settings.timezone = "Asia/Tokyo"
+        user.settings.save()
+
+        update_task(task, task_input_for(task, due_time=time(9, 30)))
+
+        old, new = TaskSchedule.objects.filter(task=task).order_by("version")
+        assert (old.timezone, new.timezone) == ("UTC", "Asia/Tokyo")
+        assert occurrence_key(task, TODAY).endswith("2026-11-12")  # date keys never shift
+
+    def test_first_date_uses_users_local_today(self, user):
         user.settings.timezone = "Pacific/Kiritimati"  # UTC+14: already Nov 13 there
         user.settings.save()
 
         with time_machine.travel(datetime(2026, 11, 12, 12, 0, tzinfo=UTC), tick=False):
             task = make_task(user, recurrence=daily(date(2026, 11, 1)))
 
-        assert live_dates(task)[0] == date(2026, 11, 13)
+        assert dates(task, date(2026, 11, 1), date(2026, 11, 14))[0] == date(2026, 11, 13)

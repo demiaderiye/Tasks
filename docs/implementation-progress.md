@@ -2,6 +2,115 @@
 
 Resume here. Keep this file short: what exists, how it was verified, what is next.
 
+## Virtual occurrences and versioned schedules (2026-11-13)
+
+Refactor: recurring tasks no longer store a row per future occurrence, and tasks can
+switch between one-time and recurring without losing history (docs/architecture.md §3).
+
+| # | Increment | Status | Verification |
+|---|---|---|---|
+| 1 | Audit + design (identity, revision semantics, migration plan); snapshot of tree + dev DB | Done | — |
+| 2 | `TaskSchedule` versions: non-overlap via exclusion constraint, one current per task, kind/field checks | Done | `test_scheduling.py` |
+| 3 | Pure virtual-occurrence engine (`timeline.py`) reusing `RecurrencePattern`; stable keys | Done | `test_timeline.py` |
+| 4 | Completion/reopen on keys under a task lock; as-of-tap eligibility; one-time carry-over; events carry key + version | Done | `test_completion.py`, `test_progression_*` |
+| 5 | Staged migrations 0003 (additive) → 0004 (idempotent, reversible backfill) → 0005 (destructive cleanup) | Done | `test_migrations.py`; dev DB migrated, counts identical |
+| 6 | Sync/API: keys in operations (legacy UUIDs still resolve), computed change feed with replaced tasks | Done (backend) | `test_sync.py`, `test_multi_device_sync.py` (release-blocking scenario + variations) |
+| 7 | Mobile: SQLite v3 migration (rows + queued ops re-keyed), keys in outbox, feed replacement, schedule-type conversion in the form | Done | `occurrenceKeys.test.ts`; emulator (v2 DB migrated in place, conversion via UI) |
+| 8 | Cleanup (materialization services + `extend_occurrence_windows` removed) + docs | Done | Full suites below |
+
+Backend: **299 tests pass**, ruff/mypy strict clean, OpenAPI valid, no missing migrations.
+Mobile: **100 tests pass**, tsc/ESLint/Prettier clean.
+
+Release-blocking multi-device scenario (`test_multi_device_sync.py`, real services via
+/sync/): daily → weekly, one-time → recurring, recurring → one-time, due-time change,
+rapid revisions, timezone change, two devices completing one instance, reopen after a
+revision (kept or dropped instance), replays. In every case: original timestamp and
+schedule version kept, exactly one completion, XP/gold/skill XP once, no orphan grants,
+replays inert, devices converge.
+
+Emulator (2026-11-13): the app's existing v2 database migrated to v3 in place and synced;
+"Deep work block" (completed one-time) switched to daily in the edit form → server shows
+v1 one-time [Nov 12, Nov 13) + v2 daily, both earlier completions still under v1 and in
+the app's history; today's new daily instance completed under v2 and rewarded once.
+
+Not verified: iOS; a second physical device (the multi-device scenario is automated, not
+manual); an old app build talking to the new server (contract kept compatible:
+`occurrence_id` accepted, legacy UUIDs resolved; old builds will not drop occurrences a
+revision removed until updated).
+
+Remaining legacy surface (remove once no old client remains): `LegacyTaskOccurrence`,
+`TaskCompletion.legacy_occurrence`, the `occurrence_id` alias on task create and in sync
+payloads.
+Dev DB migration (backup: pg_dump taken first): tasks 5, completions 6 (4 active), reward
+grants 4 (all linked), XP/gold 150/70, skill XP 75 — identical before and after;
+completion ids, timestamps and reopen states byte-identical.
+
+## Task reminders (2026-11-12)
+
+Per-task reminder time, plus an optional "remind again if not completed" every 5–240 min.
+Repeats stop when the task is completed, the day ends, or after 12 follow-ups. Settings
+are stored on `Task` and synced. Delivery is local notifications (`expo-notifications`),
+re-planned after every local write and every sync (docs/architecture.md §4a).
+
+- Backend: **250 tests pass**; checks clean.
+- Mobile: **93 tests pass**, covering DST and timezone conversion, repeat and end-of-day
+  rules, the budget, and form validation.
+- Android emulator (new native build), all on the device:
+  - Set 23:20 with a 5-minute repeat in the edit form. The permission prompt appeared on
+    first save.
+  - Alarms were scheduled for 23:20–23:55; the end-of-day cutoff limited them to 8.
+  - The first reminder and the "Still not done (reminder 2)" follow-up arrived.
+  - Tapping a notification opened the task from the Today screen.
+  - Completing the task cancelled the 6 remaining follow-ups.
+  - The server stored `23:20 / 5 min`.
+- Not verified:
+  - iOS.
+  - A physical device under Doze. Delivery is best effort without the exact-alarm
+    permission: the second reminder arrived about 2 minutes late.
+  - The Settings toggle and sign-out cancellation on the device (covered by code paths,
+    not exercised).
+
+## Phase 2 status — RPG progression (2026-11-12)
+
+| # | Increment | Status | Verification |
+|---|---|---|---|
+| 1 | Completion ↔ event ↔ reopen contract pinned down; events now dispatched inside the completion transaction; `apps.progression` models + constraints | Done | `test_completion.py::TestCompletionEventContract`, `test_progression_ledger.py::TestLedgerConstraints` |
+| 2 | Character creation (classes, client-ID idempotency), catalog, `/characters/me/` | Done | `test_progression_api.py` |
+| 3 | Pure level curve (integer-only, binary search), XP changes, attribute points by highest level | Done | `test_progression_rules.py` |
+| 4 | Reward ledger: grant/reversal per completion, atomic with completion, row-locked, DB-unique | Done | `test_progression_ledger.py`, `test_progression_concurrency.py` (real two-connection races) |
+| 5 | Skills (category → skill mapping), gold, reward history, rewards in completion + sync results | Done | `test_progression_api.py` |
+| 6 | Mobile: Hero tab (creation, dashboard), allocation preview, reward history, level-up banner (reduced-motion aware), category → skill picker | Done | Component + pure-logic Jest tests; Android emulator |
+| 7 | Mobile offline: read-only cached sheet, "Rewards pending sync", rewards only from sync results, cleanup on sign-out | Done | `characterSource.test.ts`, `syncResults.test.ts`, `OccurrenceCard.test.tsx`; emulator offline run |
+| 8 | Final verification + docs | Done | See below |
+
+Latest local results: backend **238 tests pass** (135 → 238), ruff/format/mypy strict
+clean, OpenAPI validates with zero warnings, no missing migrations. Mobile **78 tests
+pass** (40 → 78), tsc/ESLint (0 warnings)/Prettier clean, expo-doctor 20/20.
+Concurrency tests found and fixed two real bugs (`FOR UPDATE` across an outer join in
+allocation; ledger functions assuming an outer transaction).
+
+Android emulator run (debug build, local `runserver`, Phase 1 account upgraded in place):
+- The existing Phase 1 user sees the "Create your hero" prompt, and its tasks still work.
+- Created a Mage character.
+- Completed a task online: "Reward confirmed +50 XP +20 gold +25 Discipline XP".
+- Went offline and completed a difficulty-5 task. The card said "Rewards pending sync",
+  and the Hero tab showed the cached sheet with the offline timestamp and no local award.
+- Reconnected: the level-up banner showed level 2 and +3 points.
+- Allocated the points, with the preview stopping at the available total.
+- Reopened the task: the reward was reversed (level 1, points and allocations kept).
+- Reward history listed both grants and the reversal.
+- Mapped a category to Strength Training.
+- Server state was checked after each step: balances equal the ledger sums; the sync
+  results carry `rewards`.
+
+Phase 2 gaps (not verified):
+- A physical device.
+- The level-up animation with the OS "Remove animations" setting on (the logic is in
+  `useReducedMotion`; there is no device test).
+- TalkBack on the new screens.
+- Two devices allocating at once, other than the backend concurrency tests.
+- CI has not run the new code.
+
 ## Phase 1 status (2026-11-12)
 
 | # | Increment | Status | Verification |
@@ -32,6 +141,21 @@ stale "busy" description after loading ended.
 
 ## Key decisions made during implementation
 
+- Phase 2 (details in docs/architecture.md §6–7):
+  - Completion events are dispatched inside the completion transaction, so a reward
+    commits or rolls back with its completion.
+  - One signed ledger (`RewardGrant`) holds XP, gold and skill XP, with at most one
+    grant and one reversal per `TaskCompletion`.
+  - Levels follow XP, while attribute points follow the highest level reached, so a
+    reversal never claws back points or allocations.
+  - No reward backfill for completions made before the character existed.
+  - Reopening is refused if the reward's gold was already spent (unreachable until
+    spending exists).
+  - Rulesets are versioned and stored on characters and grants.
+  - The occurrence API reads the reward entry for its response; task domain code never
+    imports progression.
+- `README.md` is stored as UTF-16 LE (as committed); edit it with an encoding-aware tool.
+
 - Backend dependencies: `pyproject.toml` holds the ranges; `requirements.txt` (runtime) and
   `requirements-dev.txt` (runtime + tools) are hashed pins generated with `pip-tools`. CI
   and local setup install from the pins (docs/development.md → Dependencies).
@@ -45,7 +169,8 @@ stale "busy" description after loading ended.
 - Archive state travels inside `task.update` sync operations (`changes.is_active`) so a
   device can never conflict with its own queued edits. REST keeps `/archive/` and
   `/unarchive/`.
-- Task schedule type (one-time vs recurring) is immutable after creation.
+- Task schedule type was immutable in Phase 1; since the virtual-occurrence refactor
+  (2026-11-13) any schedule change, including the type, is a prospective revision.
 - "Today" uses the user's current timezone; `Task.timezone` only anchors `due_at`.
 - Docker PostgreSQL is exposed on **5433** (a native PostgreSQL may already own 5432).
 - `django-stubs-ext` is a runtime dependency so Django generics (e.g. `ModelAdmin[Task]`)
@@ -66,13 +191,12 @@ stale "busy" description after loading ended.
 - Category management is online-only; tasks created offline can only use already-synced
   categories.
 - Offline-created recurring tasks get occurrences after their first sync.
-- `extend_occurrence_windows` must be scheduled (cron) in deployed environments.
 
 ## Next steps
 
-1. Exercise the remaining device gaps above (two-device conflict, pickers, physical phone)
-   using the **Untested** items in docs/manual-testing.md.
+1. Exercise the remaining device gaps (Phase 1 and Phase 2) using the **Untested** items
+   in docs/manual-testing.md.
 2. Push to GitHub and confirm both CI workflows pass.
-3. Phase 2 design: `apps.progression` (Character, XP/level config, RewardGrant keyed by
-   `TaskCompletion.id`) subscribing to `apps.tasks.events` — see docs/architecture.md §6.
+3. Phase 3 design: gold spending, inventory and equipment. Decide the reopen-after-spend
+   policy for real, and compute derived combat stats from attributes plus equipment.
 4. Reminders via Expo Notifications using `UserSettings.daily_reminder_time`.

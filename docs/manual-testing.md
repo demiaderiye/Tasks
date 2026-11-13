@@ -91,6 +91,61 @@ Three terminals from the repo root (first-time setup is in `docs/development.md`
 
   It keeps working without asking you to log in. Put the value back to 15 afterwards.
 
+### Schedule changes (virtual occurrences)
+
+Checked on the Android emulator on 2026-11-13 unless marked **Untested**.
+
+- [ ] Edit a completed one-time task and switch "Repeats" to Recurring/Daily: it saves
+      (no longer blocked), today appears as a new daily occurrence, and Completion history
+      still lists the earlier completions.
+- [ ] Complete today's new occurrence: the reward is granted once.
+- [ ] **Untested on device:** recurring → one-time, and an offline completion while
+      another device changes the schedule (covered by `tests/test_multi_device_sync.py`).
+
+### Task reminders
+
+The first two items were checked on the Android emulator on 2026-11-12; the rest are
+**Untested** on a device.
+
+- [ ] Edit a task due today: set "Remind me at" two minutes from now. On first save the
+      app asks for notification permission. The notification arrives, and tapping it
+      opens the task.
+- [ ] Turn on "Remind again if not completed" with 5 min: follow-ups keep arriving every
+      5 minutes. Complete the task (also while offline) and no further reminders arrive.
+- [ ] An undated one-time task cannot save a reminder ("Set a due date to get a reminder").
+- [ ] Settings → Notifications off: no reminders arrive; on again: they are rescheduled.
+- [ ] Sign out: no reminders arrive for the signed-out account.
+
+### Character and rewards (Phase 2)
+
+Each item below was checked on the Android emulator on 2026-11-12 unless marked
+**Untested**.
+
+- [ ] An account without a character still completes tasks normally; Today shows
+      "Create your hero to earn XP".
+- [ ] Hero tab: create a character (name 2–30 characters with a letter; pick a class) and
+      see that class's starting attributes. A second creation is refused (409
+      `character_exists`).
+- [ ] Complete a task online: Today shows "Reward confirmed" with XP, gold and skill XP
+      matching the difficulty table in `backend/apps/progression/config.py`.
+- [ ] Go offline and complete a task: the card says "Rewards pending sync", no reward is
+      shown, and the Hero tab still shows the old totals with "Offline · showing data from …".
+- [ ] Reconnect: the reward is confirmed; crossing a level shows the level-up banner with
+      "+3 attribute points".
+- [ ] Allocate points: the preview stops at the available points; after confirming, the
+      Hero tab shows the new attributes and 0 unspent points.
+- [ ] Reopen a rewarded task: "Reward reversed (task reopened)" with negative amounts. The
+      level can drop, but allocated attributes and points stay. Completing it again earns
+      the reward again without awarding attribute points twice.
+- [ ] Reward history lists grants and reversals newest first with task names.
+- [ ] Settings → Manage categories: choose skills for a category; its tasks then award
+      that skill XP (split evenly across several skills).
+- [ ] Sign out and in as another account: no character data or reward banners from the
+      first account remain.
+- [ ] **Untested:** level-up animation with the OS "Remove animations" setting on.
+- [ ] **Untested:** two devices allocating points at the same moment (covered by
+      `tests/test_progression_concurrency.py`).
+
 ### Accessibility
 - [ ] **Untested:** turn on TalkBack and go through Today and a task form. Every control
       is read out by name, including the "busy" state while saving.

@@ -18,4 +18,9 @@ export const queryKeys = {
   // Server-only reads.
   taskHistory: (taskId: Uuid) => ['remote', 'task-history', taskId] as const,
   profile: () => ['profile'] as const,
+  // Progression: server-authoritative, the sheet has a read-only offline copy.
+  character: () => ['character'] as const,
+  catalog: () => ['remote', 'character-catalog'] as const,
+  rewardHistory: () => ['remote', 'reward-history'] as const,
+  categorySkills: () => ['remote', 'category-skills'] as const,
 };

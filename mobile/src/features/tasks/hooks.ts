@@ -3,6 +3,10 @@ import { useSQLiteContext } from 'expo-sqlite';
 
 import { apiRequest } from '@/api/client';
 import type { Completion, Paginated, Task, Uuid } from '@/api/types';
+import {
+  refreshReminders,
+  requestReminderPermission,
+} from '@/features/reminders/reminderScheduler';
 import { useTimeZone } from '@/features/settings/hooks';
 import { syncNow } from '@/features/sync/syncStore';
 import { todayInTimeZone } from '@/lib/dates';
@@ -83,6 +87,8 @@ export function useTaskActions() {
 
   const afterLocalWrite = async () => {
     await queryClient.invalidateQueries({ queryKey: [LOCAL_QUERY_KEY] });
+    // Completing, reopening or editing changes which reminders should be pending.
+    refreshReminders();
     void syncNow();
   };
   const localMutation = <Input, Output>(write: (input: Input) => Promise<Output>) =>
@@ -91,12 +97,18 @@ export function useTaskActions() {
 
   return {
     create: useMutation(
-      localMutation((draft: TaskDraft) => commands.createTask(db, draft, timeZone)),
+      localMutation(async (draft: TaskDraft) => {
+        const taskId = await commands.createTask(db, draft, timeZone);
+        // Ask for permission when it is first needed, not at app start.
+        if (draft.reminder_time) await requestReminderPermission();
+        return taskId;
+      }),
     ),
     update: useMutation(
-      localMutation(({ task, changes }: { task: Task; changes: commands.TaskChanges }) =>
-        commands.updateTask(db, task, changes),
-      ),
+      localMutation(async ({ task, changes }: { task: Task; changes: commands.TaskChanges }) => {
+        await commands.updateTask(db, task, changes);
+        if (changes.reminder_time) await requestReminderPermission();
+      }),
     ),
     complete: useMutation(
       localMutation((occurrenceId: Uuid) => commands.completeOccurrence(db, occurrenceId)),

@@ -1,4 +1,4 @@
-# Data Model — Phase 1
+# Data Model
 
 All timestamps are timezone-aware (UTC in the database). User-owned domain rows use UUID
 primary keys so the mobile client can create them offline with stable identities.
@@ -7,9 +7,18 @@ primary keys so the mobile client can create them offline with stable identities
 User 1─1 UserSettings
 User 1─* TaskCategory
 User 1─* Task *─0..1 TaskCategory          (SET NULL on category delete)
-Task 1─0..1 TaskRecurrenceRule             (absent = one-time task)
-Task 1─* TaskOccurrence 1─* TaskCompletion (append-only history)
+Task 1─* TaskSchedule                      (ordered versions, exactly one current)
+Task 1─* TaskCompletion *─1 TaskSchedule   (append-only; version that generated it)
+Task 1─* LegacyTaskOccurrence              (frozen pre-refactor rows, old-ID resolution)
+Occurrences are virtual: computed from schedule versions, never stored.
 User 1─* SyncOperation                     (idempotency log)
+
+User 1─* Character (≤1 active) 1─1 CharacterAttributes
+Character 1─* SkillProgress
+Character 1─* RewardGrant 1─* RewardSkillXp  (append-only ledger)
+RewardGrant *─0..1 TaskCompletion           (≤1 grant + ≤1 reversal per completion)
+RewardGrant (reversal) 1─1 RewardGrant (grant it reverses)
+TaskCategory 1─* CategorySkill              (skills a category trains)
 ```
 
 ## accounts
@@ -24,10 +33,10 @@ User 1─* SyncOperation                     (idempotency log)
 | Model | Key fields | Constraints / indexes |
 |---|---|---|
 | `TaskCategory` | `user`, `name`, `color` (`#RRGGBB`) | Unique `(user, lower(name))`; check color regex. |
-| `Task` | `user`, `category?`, `title`, `description`, `priority` (1–4), `difficulty` (1–5), `due_date?` (one-time only), `due_time?`, `timezone`, `is_active` | Checks: difficulty range, priority values, non-empty title. Indexes `(user, is_active)`, `(user, updated_at)`. |
-| `TaskRecurrenceRule` | `task` (PK, 1:1), `frequency`, `interval`, `weekdays[]`, `month_day?`, `start_date`, `end_date?`, `generated_until` | Checks: interval 1–99, end ≥ start, weekly ⇒ weekdays ⊆ 0..6 and non-empty, monthly ⇒ month_day 1–31. |
-| `TaskOccurrence` | `task`, `scheduled_for?` (local date; NULL = undated one-time), `due_at?`, `is_cancelled` | Partial unique `(task, scheduled_for) WHERE NOT is_cancelled` with `NULLS NOT DISTINCT`. Indexes on `scheduled_for`, `updated_at`. |
-| `TaskCompletion` | `occurrence`, `completed_at`, `source` (`online`/`offline_sync`), `reopened_at?` | Partial unique `(occurrence) WHERE reopened_at IS NULL` — one active completion. |
+| `Task` | `user`, `category?`, `title`, `description`, `priority` (1–4), `difficulty` (1–5), `reminder_time?`, `reminder_repeat_interval_minutes?`, `is_active` | Checks: difficulty range, priority values, non-empty title, repeat interval only with a reminder time and within 5–240 min. Indexes `(user, is_active)`, `(user, updated_at)`. The API's `due_date`/`due_time`/`timezone`/`recurrence` describe the current schedule version. |
+| `TaskSchedule` | `task`, `version`, `kind` (`one_time`/`recurring`), `timezone`, `due_time?`, `due_date?` (one-time), `frequency`/`interval`/`weekdays[]`/`month_day?`/`start_date`/`end_date?` (recurring), `effective_from`, `effective_until?`, `created_at` | Unique `(task, version)`; partial unique `(task) WHERE effective_until IS NULL` (one current); **exclusion constraint**: `daterange(effective_from, effective_until, '[)')` never overlaps per task (btree_gist); fields must match kind; interval 1–99, end ≥ start, weekly weekdays, monthly day. Immutable except `effective_until`. |
+| `TaskCompletion` | `task`, `schedule`, `occurrence_key` (`YYYY-MM-DD` or `undated:<segment>`), `scheduled_for?`, `completed_at`, `source` (`online`/`offline_sync`), `reopened_at?`, `legacy_occurrence?` | Partial unique `(task, occurrence_key) WHERE reopened_at IS NULL` — one active completion per logical instance. Indexes `(task, scheduled_for)`, `updated_at`. |
+| `LegacyTaskOccurrence` | `task`, `scheduled_for?`, `due_at?`, `is_cancelled` | Frozen rows from before virtual occurrences; resolve IDs older clients still send. Only written by the old-client alias shim. |
 
 ## sync
 
@@ -35,30 +44,49 @@ User 1─* SyncOperation                     (idempotency log)
 |---|---|---|
 | `SyncOperation` | `user`, `operation_id` (client UUID), `operation_type`, `status`, `result` (JSON) | Unique `(user, operation_id)`. |
 
+## progression
+
+| Model | Key fields | Constraints / indexes |
+|---|---|---|
+| `Character` | `id` (UUID, client may supply), `user`, `name`, `character_class`, `is_active`, `ruleset_version`, `level`, `highest_level`, `total_xp`, `gold`, `unspent_attribute_points` | Partial unique `(user) WHERE is_active`; checks: XP ≥ 0, gold ≥ 0, `1 ≤ level ≤ highest_level`, class in catalog, non-empty name. |
+| `CharacterAttributes` | `character` (PK, 1:1), `strength`, `intelligence`, `dexterity`, `vitality` | Each ≥ 1. Base values only; derived combat stats are never stored. |
+| `SkillProgress` | `character`, `skill`, `total_xp` | Unique `(character, skill)`; XP ≥ 0; skill in catalog. Level derived from XP. Rows created on first reward. |
+| `RewardGrant` | `character`, `kind` (`grant`/`reversal`), `source_type`, `task_completion?`, `reverses?` (1:1 self), `ruleset_version`, `character_xp`, `gold` (signed), `level_before`, `level_after`, `attribute_points_awarded`, `created_at` | Partial unique `(task_completion, kind)`; task source ⇒ completion set; grant ⇒ amounts ≥ 0 and no `reverses`; reversal ⇒ amounts ≤ 0, `reverses` set, no points. Index `(character, -created_at)`. FKs to completions use `RESTRICT`. |
+| `RewardSkillXp` | `grant`, `skill`, `skill_xp` (signed) | Unique `(grant, skill)`. |
+| `CategorySkill` | `category`, `skill` | Unique `(category, skill)`; cascades with the category. |
+
 ## Decisions
 
-- **Ownership:** categories and tasks reference `user` directly; recurrence rules,
-  occurrences and completions are reached through their task. Every selector filters by
+- **Ownership:** categories and tasks reference `user` directly; schedule versions and
+  completions are reached through their task. Every selector filters by
   the requesting user; related objects in input (e.g. `category`) are resolved through
   user-scoped querysets.
 - **Deletion:** tasks are archived (`is_active=false`), never deleted, so completion
   history is preserved. Cascades fire only on account deletion. Category deletion detaches
   tasks and bumps their `updated_at` so offline clients see the change.
-- **Derived, not stored:** completion state is derived from `TaskCompletion` (single source
-  of truth). The occurrence's `updated_at` is touched on complete/reopen solely so the
-  sync change feed includes it.
-- **Deliberate denormalization:** `Task.timezone` copies the user's timezone when the
-  schedule is set, so `due_at` values stay deterministic if the user later changes it.
-  `TaskRecurrenceRule.generated_until` is materialization bookkeeping.
-- **Tombstones:** rule changes cancel occurrences rather than deleting them, so offline
-  clients learn about removals through the change feed.
-- **No RPG tables in Phase 1.** `TaskCompletion.id` is the stable key a future
-  `RewardGrant` will reference.
+- **Derived, not stored:** occurrences are computed from schedule versions; completion
+  state comes from `TaskCompletion` (single source of truth). A task completed 120 times
+  stores one task, its schedule versions and 120 completions, nothing for future dates.
+- **Self-describing history:** each completion stores its key, date and schedule
+  version, so history never depends on recomputing a current rule.
+- **Deliberate denormalization:** each schedule version copies the user's timezone when
+  it is created, so `due_at` values stay deterministic if the user later changes it.
+- **Migration from materialized occurrences** (tasks 0003-0005): every task got schedule
+  version 1 describing its *current* schedule (earlier in-place rule edits were never
+  stored and cannot be reconstructed); every completion kept its id, timestamps and
+  reopen state and gained its key and date from the occurrence it was recorded against.
+- **Ledger-backed balances:** `Character.total_xp`/`gold` and `SkillProgress.total_xp`
+  are stored for cheap reads but always equal the sum of the character's `RewardGrant`
+  entries; tests assert this after every grant/reversal sequence.
+- **Stored vs derived levels:** `Character.level` is stored (always the ruleset level for
+  `total_xp`); skill levels and all XP-within-level figures are derived on read.
 
 ## Mobile SQLite cache
 
 Mirrors the API shapes: `categories`, `tasks` (recurrence as JSON), `occurrences`
-(`completed_at` set + `completion_id` NULL = completed offline, not yet synced), `outbox`
-(queued operations, `in_flight` flag), `meta` (sync cursor, cached profile). Schema
+keyed by occurrence key (`completed_at` set + `completion_id` NULL = completed offline,
+not yet synced), `outbox`
+(queued operations, `in_flight` flag), `meta` (sync cursor, cached profile, read-only
+character sheet). Schema
 migrations use `PRAGMA user_version` (`mobile/src/storage/database.ts`). `tasks.updated_at`
 always holds the server's version stamp — the base for conflict detection.

@@ -1,21 +1,18 @@
 """Read-side queries shared by views, services and the sync change feed.
 
 Every function takes the owning user (or an already user-scoped object), so cross-user
-access cannot happen by forgetting a filter at the call site.
+access cannot happen by forgetting a filter at the call site. Occurrence reads live in
+``apps.tasks.occurrences`` (they are computed, not queried).
 """
 
 from datetime import date
 
-from django.db.models import Exists, OuterRef, Q, QuerySet, Subquery
+from django.db.models import Exists, OuterRef, QuerySet
 
 from apps.accounts.models import User
-from apps.tasks.models import Task, TaskCategory, TaskCompletion, TaskOccurrence
-from apps.tasks.occurrence_state import OccurrenceFacts
-
-
-def active_completion_exists() -> QuerySet[TaskCompletion]:
-    """Correlated subquery: active completions of the outer occurrence."""
-    return TaskCompletion.objects.filter(occurrence=OuterRef("pk"), reopened_at__isnull=True)
+from apps.tasks.models import Task, TaskCategory, TaskCompletion, TaskSchedule
+from apps.tasks.occurrences import VirtualOccurrence, occurrences_between, overdue_occurrences
+from apps.tasks.timeline import ScheduleKind
 
 
 def owned_categories(user: User) -> QuerySet[TaskCategory]:
@@ -23,65 +20,58 @@ def owned_categories(user: User) -> QuerySet[TaskCategory]:
 
 
 def owned_tasks(user: User) -> QuerySet[Task]:
-    return Task.objects.filter(user=user).select_related("category", "recurrence_rule")
+    # All schedule versions in one extra query: serializers read the current one and
+    # occurrence expansion needs the whole timeline.
+    return Task.objects.filter(user=user).select_related("category").prefetch_related("schedules")
 
 
 def tasks_with_completion_flag(user: User) -> QuerySet[Task]:
-    """Tasks annotated with ``is_completed`` (meaningful for one-time tasks only)."""
-    completed_occurrence = TaskCompletion.objects.filter(
-        occurrence__task=OuterRef("pk"), reopened_at__isnull=True
-    )
-    return owned_tasks(user).annotate(is_completed=Exists(completed_occurrence))
-
-
-def occurrences_with_state(user: User) -> QuerySet[TaskOccurrence]:
-    """Occurrences annotated with everything ``occurrence_facts`` needs, in one query."""
-    active = active_completion_exists().order_by()
-    next_live_sibling = TaskOccurrence.objects.filter(
+    """Tasks annotated with ``is_completed``: a one-time task whose current one-time
+    instance is done (a completion under a one-time version with no recurring version
+    after it, i.e. in the current one-time segment)."""
+    later_recurring = TaskSchedule.objects.filter(
         task=OuterRef("task"),
-        is_cancelled=False,
-        scheduled_for__gt=OuterRef("scheduled_for"),
-    ).order_by("scheduled_for")
-    return (
-        TaskOccurrence.objects.filter(task__user=user)
-        .select_related("task__recurrence_rule")
-        .annotate(
-            active_completion_id=Subquery(active.values("id")[:1]),
-            completed_at=Subquery(active.values("completed_at")[:1]),
-            next_scheduled_for=Subquery(next_live_sibling.values("scheduled_for")[:1]),
-        )
+        kind=ScheduleKind.RECURRING,
+        version__gt=OuterRef("schedule__version"),
+    )
+    done_in_current_segment = TaskCompletion.objects.filter(
+        task=OuterRef("pk"), reopened_at__isnull=True, schedule__kind=ScheduleKind.ONE_TIME
+    ).filter(~Exists(later_recurring))
+    currently_one_time = TaskSchedule.objects.filter(
+        task=OuterRef("pk"), effective_until__isnull=True, kind=ScheduleKind.ONE_TIME
+    )
+    return owned_tasks(user).annotate(
+        is_completed=Exists(done_in_current_segment) & Exists(currently_one_time),
+        is_one_time=Exists(currently_one_time),
     )
 
 
-def occurrence_facts(occurrence: TaskOccurrence) -> OccurrenceFacts:
-    """Build facts from an occurrence loaded via ``occurrences_with_state``."""
-    return OccurrenceFacts(
-        is_cancelled=occurrence.is_cancelled,
-        is_completed=occurrence.active_completion_id is not None,  # type: ignore[attr-defined]
-        is_recurring=occurrence.task.is_recurring,
-        scheduled_for=occurrence.scheduled_for,
-        next_scheduled_for=occurrence.next_scheduled_for,  # type: ignore[attr-defined]
-    )
-
-
-def today_occurrences(user: User, today: date) -> tuple[list[TaskOccurrence], list[TaskOccurrence]]:
-    """Return ``(due_today, overdue)`` occurrences of the user's active tasks."""
-    live = (
-        occurrences_with_state(user)
-        .filter(task__is_active=True, is_cancelled=False)
-        .select_related("task__category")
-        .order_by("due_at", "task__priority", "task__title")
-    )
-    due_today = list(live.filter(scheduled_for=today))
-    overdue = list(
-        live.filter(~Exists(active_completion_exists()), scheduled_for__lt=today)
-        # Recurring occurrences whose successor already came due are "missed", not
-        # overdue; one-time tasks have no successors so they always pass this filter.
-        .filter(Q(next_scheduled_for__isnull=True) | Q(next_scheduled_for__gt=today))
-        .order_by("scheduled_for", "task__priority")
-    )
+def today_occurrences(
+    user: User, today: date
+) -> tuple[list[VirtualOccurrence], list[VirtualOccurrence]]:
+    """``(due_today, overdue)`` occurrences of the user's active tasks."""
+    tasks = list(owned_tasks(user).filter(is_active=True))
+    due_today = [
+        occurrence
+        for occurrence in occurrences_between(tasks, today, today, today)
+        if occurrence.scheduled_for == today
+    ]
+    overdue = overdue_occurrences(tasks, today)
+    due_today.sort(key=_display_order)
+    overdue.sort(key=lambda occurrence: (occurrence.scheduled_for, occurrence.task.priority))
     return due_today, overdue
 
 
 def task_completion_history(task: Task) -> QuerySet[TaskCompletion]:
-    return TaskCompletion.objects.filter(occurrence__task=task).select_related("occurrence")
+    return TaskCompletion.objects.filter(task=task).select_related("schedule")
+
+
+def _display_order(occurrence: VirtualOccurrence) -> tuple[bool, float, int, str]:
+    # Same order the materialized query used: due time (untimed last), priority, title.
+    due_at = occurrence.due_at
+    return (
+        due_at is None,
+        due_at.timestamp() if due_at is not None else 0.0,
+        occurrence.task.priority,
+        occurrence.task.title,
+    )

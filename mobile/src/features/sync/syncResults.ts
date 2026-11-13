@@ -1,4 +1,11 @@
-import type { Occurrence, OperationType, SyncOperationResult, Task, Uuid } from '@/api/types';
+import type {
+  Occurrence,
+  OperationType,
+  RewardSummary,
+  SyncOperationResult,
+  Task,
+  Uuid,
+} from '@/api/types';
 import { assertNever } from '@/lib/assertNever';
 
 import type { OutboxEntry } from './outboxPlanner';
@@ -14,6 +21,11 @@ export interface ResultSummary {
   serverTasks: Task[];
   serverOccurrences: Occurrence[];
   notices: SyncNotice[];
+  /**
+   * Rewards (and reversals) the server confirmed for synced completions. Rewards are only
+   * ever shown from here, never predicted locally for an offline completion.
+   */
+  confirmedRewards: RewardSummary[];
   /**
    * A rejected operation leaves the local copy ahead of the server with no server row
    * to restore from, so the next pull re-downloads everything to undo it.
@@ -31,6 +43,7 @@ export function summarizeResults(
     serverTasks: [],
     serverOccurrences: [],
     notices: [],
+    confirmedRewards: [],
     needsFullResync: false,
   };
 
@@ -38,6 +51,7 @@ export function summarizeResults(
     const sent = sentById.get(result.operation_id);
     summary.settledOperationIds.push(result.operation_id);
     collectEntity(summary, sent, result.entity);
+    if (result.rewards) summary.confirmedRewards.push(result.rewards);
 
     switch (result.status) {
       case 'applied':

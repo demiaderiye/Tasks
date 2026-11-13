@@ -39,6 +39,7 @@ INSTALLED_APPS = [
     "apps.accounts",
     "apps.tasks",
     "apps.sync",
+    "apps.progression",
 ]
 
 MIDDLEWARE = [

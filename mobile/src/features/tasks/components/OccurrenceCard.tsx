@@ -14,6 +14,8 @@ interface OccurrenceCardProps {
   onOpen: (entry: OccurrenceEntry) => void;
   /** Show the occurrence date instead of the task's schedule (e.g. in task history). */
   showDate?: boolean;
+  /** The user has a character, so an unsynced completion has a reward waiting on the server. */
+  earnsRewards?: boolean;
 }
 
 const BADGE_TONES = {
@@ -29,9 +31,12 @@ export function OccurrenceCard({
   onToggle,
   onOpen,
   showDate = false,
+  earnsRewards = false,
 }: OccurrenceCardProps) {
   const { task, occurrence, facts, state } = entry;
   const checked = facts.isCompleted;
+  // Completed locally, not yet confirmed by the server: no reward is shown as earned.
+  const rewardPending = earnsRewards && checked && occurrence.completion_id === null;
   const enabled = checked ? canReopen(facts, today) : completionBlocker(facts, today) === null;
   const time = task.due_time ? ` at ${formatTime(task.due_time)}` : '';
   const subtitle =
@@ -48,6 +53,7 @@ export function OccurrenceCard({
       categoryColor={categoryColor}
       badge={{ label: STATE_LABELS[state], tone: stateTone(state) }}
       completion={{ checked, disabled: !enabled, onToggle: () => onToggle(entry) }}
+      note={rewardPending ? 'Rewards pending sync' : undefined}
       onPress={() => onOpen(entry)}
     />
   );

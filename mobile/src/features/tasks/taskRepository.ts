@@ -16,9 +16,13 @@ import type {
   Uuid,
 } from '@/api/types';
 
+import type { ReminderCandidate } from '@/features/reminders/reminderPlan';
+
+import type { LocalOccurrenceRow } from './occurrenceKeys';
 import { resolveState, type OccurrenceFacts } from './occurrenceState';
 
-export type LocalOccurrence = Omit<Occurrence, 'state'>;
+/** What SQLite stores per occurrence (state is derived locally; the version is not needed). */
+export type LocalOccurrence = Omit<Occurrence, 'state' | 'schedule_version'>;
 
 export interface OccurrenceEntry {
   occurrence: LocalOccurrence;
@@ -50,9 +54,12 @@ interface TaskRow {
   difficulty: number;
   due_date: string | null;
   due_time: string | null;
+  reminder_time: string | null;
+  reminder_repeat_interval_minutes: number | null;
   timezone: string;
   is_active: number;
   recurrence: string | null;
+  schedule_version: number;
   created_at: string;
   updated_at: string;
 }
@@ -80,9 +87,12 @@ const TASK_COLUMNS = [
   'difficulty',
   'due_date',
   'due_time',
+  'reminder_time',
+  'reminder_repeat_interval_minutes',
   'timezone',
   'is_active',
   'recurrence',
+  'schedule_version',
   'created_at',
   'updated_at',
 ] as const;
@@ -107,9 +117,12 @@ function toTask(row: TaskRow): Task {
     difficulty: row.difficulty,
     due_date: row.due_date,
     due_time: row.due_time,
+    reminder_time: row.reminder_time,
+    reminder_repeat_interval_minutes: row.reminder_repeat_interval_minutes,
     timezone: row.timezone,
     is_active: row.is_active === 1,
     recurrence: row.recurrence ? (JSON.parse(row.recurrence) as Recurrence) : null,
+    schedule_version: row.schedule_version,
     created_at: row.created_at,
     updated_at: row.updated_at,
   };
@@ -188,6 +201,43 @@ export async function getOccurrenceEntry(
   return row ? toEntry(row, today) : null;
 }
 
+/**
+ * Incomplete, live occurrences of active tasks with a reminder, dated in [from, to].
+ * Offline-completed occurrences already have completed_at set, so they drop out at once.
+ */
+export async function getReminderCandidates(
+  db: SQLiteDatabase,
+  from: IsoDate,
+  to: IsoDate,
+): Promise<ReminderCandidate[]> {
+  const rows = await db.getAllAsync<{
+    task_id: string;
+    title: string;
+    occurrence_id: string;
+    scheduled_for: string;
+    reminder_time: string;
+    reminder_repeat_interval_minutes: number | null;
+    timezone: string;
+  }>(
+    `SELECT t.id AS task_id, t.title, o.id AS occurrence_id, o.scheduled_for,
+            t.reminder_time, t.reminder_repeat_interval_minutes, t.timezone
+       FROM occurrences o JOIN tasks t ON t.id = o.task_id
+      WHERE t.is_active = 1 AND t.reminder_time IS NOT NULL
+        AND o.is_cancelled = 0 AND o.completed_at IS NULL
+        AND o.scheduled_for BETWEEN ? AND ?`,
+    [from, to],
+  );
+  return rows.map((row) => ({
+    taskId: row.task_id,
+    taskTitle: row.title,
+    occurrenceId: row.occurrence_id,
+    scheduledFor: row.scheduled_for,
+    reminderTime: row.reminder_time,
+    repeatIntervalMinutes: row.reminder_repeat_interval_minutes,
+    timeZone: row.timezone,
+  }));
+}
+
 export async function getTask(db: SQLiteDatabase, taskId: Uuid): Promise<Task | null> {
   const row = await db.getFirstAsync<TaskRow>('SELECT * FROM tasks WHERE id = ?', [taskId]);
   return row ? toTask(row) : null;
@@ -251,9 +301,12 @@ function taskRowValues(task: Task): SQLiteBindValue[] {
     task.difficulty,
     task.due_date,
     task.due_time,
+    task.reminder_time,
+    task.reminder_repeat_interval_minutes,
     task.timezone,
     task.is_active ? 1 : 0,
     task.recurrence ? JSON.stringify(task.recurrence) : null,
+    task.schedule_version,
     task.created_at,
     task.updated_at,
   ];
@@ -281,6 +334,60 @@ export async function upsertOccurrence(db: SQLiteDatabase, occurrence: LocalOccu
     occurrence.completed_at,
     occurrence.updated_at,
   ]);
+}
+
+/** A task's local occurrence rows, for planning an offline schedule edit. */
+export async function getLocalOccurrenceRows(
+  db: SQLiteDatabase,
+  taskId: Uuid,
+): Promise<LocalOccurrenceRow[]> {
+  const rows = await db.getAllAsync<{ id: string; scheduled_for: string | null; done: number }>(
+    'SELECT id, scheduled_for, completed_at IS NOT NULL AS done FROM occurrences WHERE task_id = ?',
+    [taskId],
+  );
+  return rows.map((row) => ({
+    id: row.id,
+    scheduled_for: row.scheduled_for,
+    completed: row.done === 1,
+  }));
+}
+
+export async function deleteOccurrences(db: SQLiteDatabase, ids: readonly string[]): Promise<void> {
+  for (const id of ids) await db.runAsync('DELETE FROM occurrences WHERE id = ?', [id]);
+}
+
+export async function moveOccurrence(
+  db: SQLiteDatabase,
+  from: string,
+  to: string,
+  scheduledFor: IsoDate,
+): Promise<void> {
+  await db.runAsync('UPDATE occurrences SET id = ?, scheduled_for = ? WHERE id = ?', [
+    to,
+    scheduledFor,
+    from,
+  ]);
+}
+
+/**
+ * The server says these tasks' occurrences changed wholesale (schedule revision): drop
+ * the local rows except ones with pending operations, before the feed's rows are upserted.
+ */
+export async function deleteTaskOccurrences(
+  db: SQLiteDatabase,
+  taskIds: readonly Uuid[],
+  keepIds: ReadonlySet<string>,
+): Promise<void> {
+  for (const taskId of taskIds) {
+    const rows = await db.getAllAsync<{ id: string }>(
+      'SELECT id FROM occurrences WHERE task_id = ?',
+      [taskId],
+    );
+    await deleteOccurrences(
+      db,
+      rows.map((row) => row.id).filter((id) => !keepIds.has(id)),
+    );
+  }
 }
 
 export async function replaceCategories(db: SQLiteDatabase, categories: Category[]) {

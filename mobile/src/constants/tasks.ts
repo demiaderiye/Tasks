@@ -7,6 +7,13 @@ export const DIFFICULTY_MAX = 5;
 export const DIFFICULTY_DEFAULT = 2;
 export const MAX_RECURRENCE_INTERVAL = 99;
 export const TITLE_MAX_LENGTH = 200;
+export const REMINDER_REPEAT_INTERVAL_MIN_MINUTES = 5;
+export const REMINDER_REPEAT_INTERVAL_MAX_MINUTES = 240;
+export const MAX_REMINDER_REPEATS = 12;
+
+/** Repeat intervals offered in the task form (all within the backend's 5–240 bounds). */
+export const REMINDER_REPEAT_OPTIONS = [5, 10, 15, 30, 60, 120] as const;
+export const DEFAULT_REMINDER_REPEAT_MINUTES = 15;
 
 export const PRIORITY_LABELS: Record<Priority, string> = {
   1: 'Low',

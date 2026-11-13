@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
 
-import type { SyncOperationResult } from '@/api/types';
+import type { RewardSummary, SyncOperationResult } from '@/api/types';
 
 import type { OutboxEntry } from './outboxPlanner';
 import { summarizeResults } from './syncResults';
@@ -65,5 +65,41 @@ describe('summarizeResults', () => {
       kind: 'rejected',
       message: 'A change could not be saved: Too late.',
     });
+    expect(summary.confirmedRewards).toEqual([]);
+  });
+
+  it('collects only rewards the server confirmed, including replays and reversals', () => {
+    const grant: RewardSummary = {
+      id: 'g1',
+      kind: 'grant',
+      character_xp: 50,
+      gold: 20,
+      skill_xp: [{ skill: 'discipline', skill_xp: 25 }],
+      level_before: 1,
+      level_after: 1,
+      leveled_up: false,
+      attribute_points_awarded: 0,
+      created_at: '2026-11-12T15:00:00Z',
+    };
+    const reversal: RewardSummary = { ...grant, id: 'r1', kind: 'reversal', character_xp: -50 };
+
+    const summary = summarizeResults(
+      [
+        result({ operation_id: 'a', entity: { id: 'o1' }, rewards: grant, replayed: true }),
+        // A user without a character: applied, but nothing to show.
+        result({ operation_id: 'b', entity: { id: 'o2' }, rewards: null }),
+        // Results stored before Phase 2 have no rewards key at all.
+        result({ operation_id: 'c', entity: { id: 'o3' } }),
+        result({ operation_id: 'd', entity: { id: 'o1' }, rewards: reversal }),
+      ],
+      [
+        sent('a', 'occurrence.complete'),
+        sent('b', 'occurrence.complete'),
+        sent('c', 'occurrence.complete'),
+        sent('d', 'occurrence.reopen'),
+      ],
+    );
+
+    expect(summary.confirmedRewards).toEqual([grant, reversal]);
   });
 });

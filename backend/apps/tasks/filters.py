@@ -24,9 +24,8 @@ class TaskFilter(filters.FilterSet):
     category = filters.UUIDFilter(field_name="category_id")
     priority = filters.ChoiceFilter(choices=TaskPriority.choices)
     difficulty = filters.NumberFilter()
-    recurring = filters.BooleanFilter(
-        field_name="recurrence_rule", lookup_expr="isnull", exclude=True
-    )
+    # Against the current schedule version (annotated by tasks_with_completion_flag).
+    recurring = filters.BooleanFilter(field_name="is_one_time", exclude=True)
     status = filters.ChoiceFilter(choices=TaskStatus.choices, method="filter_status")
 
     class Meta:
@@ -48,7 +47,7 @@ class TaskFilter(filters.FilterSet):
     def filter_status(self, queryset: QuerySet[Task], name: str, value: str) -> QuerySet[Task]:
         # Only one-time tasks can be "completed" as a whole; recurring tasks stay open
         # while active, since each occurrence is completed separately.
-        one_time_done = Q(recurrence_rule__isnull=True, is_completed=True)
+        one_time_done = Q(is_completed=True)
         # ChoiceFilter has already validated the value, so TaskStatus() cannot fail here.
         status = TaskStatus(value)
         match status:

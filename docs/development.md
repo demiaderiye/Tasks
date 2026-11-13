@@ -8,7 +8,7 @@
 | Backend tooling | pytest 9, pytest-django 4.14, factory_boy 3.3, time-machine 3.6, Ruff 0.17, mypy 2.4 + django-stubs 6.1 |
 | Database | PostgreSQL 17 (Docker) |
 | Mobile | Expo SDK 58, React Native 0.88, React 19.3, TypeScript 6.0, expo-router 58 |
-| Mobile libraries | TanStack Query 5, Zustand 5, React Hook Form 7 + Zod 4, expo-sqlite, expo-secure-store, expo-network, expo-crypto |
+| Mobile libraries | TanStack Query 5, Zustand 5, React Hook Form 7 + Zod 4, expo-sqlite, expo-secure-store, expo-network, expo-crypto, expo-notifications (local task reminders) |
 | Mobile tooling | Jest 30 + jest-expo, React Native Testing Library 14, ESLint 9 (eslint-config-expo), Prettier 3 |
 
 Exact resolved versions: `backend/pyproject.toml` ranges and `mobile/package-lock.json`.
@@ -36,8 +36,13 @@ python manage.py runserver 0.0.0.0:8000 # 0.0.0.0 so the Android emulator can co
 
 Port 5433 avoids clashing with a locally installed PostgreSQL on 5432.
 
-Schedule `python manage.py extend_occurrence_windows` daily in deployed environments
-(cron or platform scheduler). Sync and task edits also extend windows on demand.
+No scheduled jobs are needed: occurrences are computed on read (the former
+`extend_occurrence_windows` command was removed with materialized occurrences).
+
+**Migrations that drop data:** `tasks.0005` retires the materialized-occurrence columns
+and cannot be reversed. Before applying it to a database with real data, take a backup
+(`docker compose exec -T db pg_dump -U task_rpg -d task_rpg -Fc > backup.dump`); recovery
+is `pg_restore`. `tasks.0003`/`0004` are reversible.
 
 ### Dependencies
 
@@ -96,7 +101,8 @@ Ninja is not long-path aware). Fix used on the reference machine:
    `android sdk install "cmake;3.31.6"` (cmdline-tools).
 2. Generate the native project once with `npx expo prebuild --platform android`, then point
    Gradle at it in `mobile/android/local.properties` (machine-specific; `android/` is
-   gitignored, so repeat after `prebuild --clean`):
+   gitignored and `expo prebuild` can regenerate the folder without it, e.g. after adding
+   a native module, so back it up and restore it after prebuild):
    ```
    sdk.dir=C:/Users/<you>/AppData/Local/Android/Sdk
    cmake.dir=C:/Users/<you>/AppData/Local/Android/Sdk/cmake/3.31.6

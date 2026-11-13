@@ -6,23 +6,18 @@ from rest_framework import serializers
 
 from apps.accounts.models import User
 from apps.accounts.request_user import authenticated_user
+from apps.progression.serializers import RewardSummarySerializer
 from apps.tasks import config
-from apps.tasks.models import (
-    Task,
-    TaskCategory,
-    TaskCompletion,
-    TaskOccurrence,
-    TaskPriority,
-    TaskRecurrenceRule,
-)
-from apps.tasks.occurrence_state import OccurrenceState, resolve_state
+from apps.tasks.models import Task, TaskCategory, TaskCompletion, TaskPriority, TaskSchedule
+from apps.tasks.occurrence_state import OccurrenceState
+from apps.tasks.occurrences import VirtualOccurrence
 from apps.tasks.recurrence import Frequency
-from apps.tasks.selectors import occurrence_facts, owned_categories
+from apps.tasks.selectors import owned_categories
 from apps.tasks.services import (
     ClientIdentifiers,
     RecurrenceInput,
     TaskInput,
-    recurrence_input_from_rule,
+    recurrence_input_from_schedule,
 )
 
 
@@ -49,7 +44,7 @@ class CategorySerializer(serializers.ModelSerializer[TaskCategory]):
         return name
 
 
-class RecurrenceSerializer(serializers.Serializer[TaskRecurrenceRule]):
+class RecurrenceSerializer(serializers.Serializer[TaskSchedule]):
     frequency = serializers.ChoiceField(choices=[f.value for f in Frequency])
     interval = serializers.IntegerField(
         min_value=1, max_value=config.MAX_RECURRENCE_INTERVAL, default=1
@@ -98,13 +93,13 @@ class RecurrenceSerializer(serializers.Serializer[TaskRecurrenceRule]):
 
 
 @extend_schema_field(RecurrenceSerializer)
-# Value type is Any: it is a TaskRecurrenceRule when reading and a RecurrenceInput when
-# writing, which the stubs' single value parameter cannot express.
+# Value type is Any: it is a TaskSchedule when reading and a RecurrenceInput when writing,
+# which the stubs' single value parameter cannot express.
 class RecurrenceField(serializers.Field[Any, Any, dict[str, Any], Task]):
     """Recurrence is always validated as a whole object, even inside a PATCH, because its
     fields are interdependent (e.g. weekly requires weekdays)."""
 
-    def to_representation(self, value: TaskRecurrenceRule) -> dict[str, Any]:
+    def to_representation(self, value: TaskSchedule) -> dict[str, Any]:
         return dict(RecurrenceSerializer(value).data)
 
     def to_internal_value(self, data: Any) -> RecurrenceInput:
@@ -127,7 +122,9 @@ TASK_CREATE_DEFAULTS: dict[str, Any] = {
     "difficulty": config.TASK_DIFFICULTY_DEFAULT,
     "due_date": None,
     "due_time": None,
-    "recurrence_rule": None,
+    "recurrence_schedule": None,
+    "reminder_time": None,
+    "reminder_repeat_interval_minutes": None,
 }
 
 
@@ -139,11 +136,29 @@ class TaskSerializer(serializers.ModelSerializer[Task]):
     difficulty = serializers.IntegerField(
         min_value=config.TASK_DIFFICULTY_MIN, max_value=config.TASK_DIFFICULTY_MAX, required=False
     )
-    recurrence = RecurrenceField(source="recurrence_rule", required=False, allow_null=True)
+    # The schedule fields describe the current schedule version. Changing them (including
+    # one-time <-> recurring) appends a new version; history is never rewritten.
+    due_date = serializers.DateField(required=False, allow_null=True)
+    due_time = serializers.TimeField(required=False, allow_null=True)
+    timezone = serializers.CharField(read_only=True)
+    recurrence = RecurrenceField(source="recurrence_schedule", required=False, allow_null=True)
+    schedule_version = serializers.IntegerField(source="current_schedule.version", read_only=True)
+    reminder_time = serializers.TimeField(
+        required=False,
+        allow_null=True,
+        help_text="Local time of day to remind on each occurrence's date.",
+    )
+    reminder_repeat_interval_minutes = serializers.IntegerField(
+        required=False,
+        allow_null=True,
+        min_value=config.REMINDER_REPEAT_INTERVAL_MIN_MINUTES,
+        max_value=config.REMINDER_REPEAT_INTERVAL_MAX_MINUTES,
+        help_text="Remind again every N minutes until completed (same day, capped); null = once.",
+    )
     occurrence_id = serializers.UUIDField(
         write_only=True,
         required=False,
-        help_text="Optional client-generated ID for a one-time task's occurrence (create only).",
+        help_text="Deprecated (pre-virtual-occurrence clients): one-time occurrence alias.",
     )
 
     class Meta:
@@ -157,14 +172,17 @@ class TaskSerializer(serializers.ModelSerializer[Task]):
             "difficulty",
             "due_date",
             "due_time",
+            "reminder_time",
+            "reminder_repeat_interval_minutes",
             "timezone",
             "is_active",
             "recurrence",
+            "schedule_version",
             "occurrence_id",
             "created_at",
             "updated_at",
         )
-        read_only_fields = ("timezone", "is_active", "created_at", "updated_at")
+        read_only_fields = ("is_active", "created_at", "updated_at")
 
     def validate_title(self, value: str) -> str:
         title = value.strip()
@@ -181,7 +199,7 @@ class TaskSerializer(serializers.ModelSerializer[Task]):
                     {"occurrence_id": "Only allowed when creating a task."}
                 )
 
-        is_recurring = self._resolved("recurrence_rule", attrs) is not None
+        is_recurring = self._resolved("recurrence_schedule", attrs) is not None
         if is_recurring and self._resolved("due_date", attrs) is not None:
             raise serializers.ValidationError(
                 {"due_date": "Recurring tasks use recurrence.start_date instead of due_date."}
@@ -190,13 +208,28 @@ class TaskSerializer(serializers.ModelSerializer[Task]):
             raise serializers.ValidationError(
                 {"occurrence_id": "Only one-time tasks accept a client occurrence ID."}
             )
+        self._validate_reminder(attrs, is_recurring=is_recurring)
         return attrs
+
+    def _validate_reminder(self, attrs: dict[str, Any], *, is_recurring: bool) -> None:
+        reminder_time = self._resolved("reminder_time", attrs)
+        if reminder_time is None:
+            if self._resolved("reminder_repeat_interval_minutes", attrs) is not None:
+                raise serializers.ValidationError(
+                    {"reminder_repeat_interval_minutes": "Set a reminder time first."}
+                )
+            return
+        # A reminder fires on an occurrence's date; an undated task has none.
+        if not is_recurring and self._resolved("due_date", attrs) is None:
+            raise serializers.ValidationError(
+                {"reminder_time": "Set a due date to get a reminder."}
+            )
 
     def to_task_input(self) -> TaskInput:
         attrs = self.validated_data
-        recurrence = self._resolved("recurrence_rule", attrs)
-        if isinstance(recurrence, TaskRecurrenceRule):
-            recurrence = recurrence_input_from_rule(recurrence)
+        recurrence = self._resolved("recurrence_schedule", attrs)
+        if isinstance(recurrence, TaskSchedule):
+            recurrence = recurrence_input_from_schedule(recurrence)
         return TaskInput(
             title=self._resolved("title", attrs),
             description=self._resolved("description", attrs),
@@ -206,6 +239,10 @@ class TaskSerializer(serializers.ModelSerializer[Task]):
             due_date=self._resolved("due_date", attrs),
             due_time=self._resolved("due_time", attrs),
             recurrence=recurrence,
+            reminder_time=self._resolved("reminder_time", attrs),
+            reminder_repeat_interval_minutes=self._resolved(
+                "reminder_repeat_interval_minutes", attrs
+            ),
         )
 
     def client_identifiers(self) -> ClientIdentifiers:
@@ -229,30 +266,28 @@ class TaskSummarySerializer(serializers.ModelSerializer[Task]):
         read_only_fields = fields
 
 
-class OccurrenceSerializer(serializers.ModelSerializer[TaskOccurrence]):
-    """Requires an occurrence from ``occurrences_with_state`` and ``today`` in context."""
+class OccurrenceSerializer(serializers.Serializer[VirtualOccurrence]):
+    """A virtual occurrence. Requires ``today`` in context for its derived ``state``."""
 
+    id = serializers.CharField(help_text="Stable occurrence key: <task id>:<date | undated:n>.")
+    # Declared as a generic Field: TodayOccurrenceSerializer nests the task summary here.
+    task: serializers.Field[Any, Any, Any, Any] = serializers.UUIDField(source="task.id")
+    scheduled_for = serializers.DateField(allow_null=True)
+    due_at = serializers.DateTimeField(allow_null=True)
+    # Always false now: dropped dates simply stop being generated. Kept so pre-virtual
+    # clients keep parsing the shape.
+    is_cancelled = serializers.SerializerMethodField()
     state = serializers.SerializerMethodField()
-    completion_id = serializers.UUIDField(source="active_completion_id", read_only=True)
-    completed_at = serializers.DateTimeField(read_only=True)
+    schedule_version = serializers.IntegerField()
+    completion_id = serializers.UUIDField(allow_null=True)
+    completed_at = serializers.DateTimeField(allow_null=True)
+    updated_at = serializers.DateTimeField()
 
-    class Meta:
-        model = TaskOccurrence
-        fields = (
-            "id",
-            "task",
-            "scheduled_for",
-            "due_at",
-            "is_cancelled",
-            "state",
-            "completion_id",
-            "completed_at",
-            "updated_at",
-        )
-        read_only_fields = fields
+    def get_is_cancelled(self, occurrence: VirtualOccurrence) -> bool:
+        return False
 
-    def get_state(self, occurrence: TaskOccurrence) -> OccurrenceState:
-        return resolve_state(occurrence_facts(occurrence), self.context["today"])
+    def get_state(self, occurrence: VirtualOccurrence) -> OccurrenceState:
+        return occurrence.state(self.context["today"])
 
 
 class TodayOccurrenceSerializer(OccurrenceSerializer):
@@ -273,20 +308,27 @@ class TodaySerializer(serializers.Serializer[dict[str, Any]]):
 
 
 class CompletionSerializer(serializers.ModelSerializer[TaskCompletion]):
-    scheduled_for = serializers.DateField(source="occurrence.scheduled_for", read_only=True)
+    # Recorded at completion time, so history never depends on today's schedule.
+    occurrence = serializers.SerializerMethodField(help_text="Stable occurrence key.")
+    schedule_version = serializers.IntegerField(source="schedule.version", read_only=True)
 
     class Meta:
         model = TaskCompletion
         fields = (
             "id",
             "occurrence",
+            "task",
             "scheduled_for",
+            "schedule_version",
             "completed_at",
             "source",
             "reopened_at",
             "created_at",
         )
         read_only_fields = fields
+
+    def get_occurrence(self, completion: TaskCompletion) -> str:
+        return f"{completion.task_id}:{completion.occurrence_key}"
 
 
 class CompleteOccurrenceSerializer(serializers.Serializer[None]):
@@ -298,7 +340,14 @@ class CompleteOccurrenceSerializer(serializers.Serializer[None]):
 class CompletionResponseSerializer(serializers.Serializer[dict[str, Any]]):
     completion = CompletionSerializer()
     occurrence = OccurrenceSerializer()
+    rewards = RewardSummarySerializer(
+        allow_null=True,
+        help_text="The reward granted for this completion; null without a character.",
+    )
 
 
 class ReopenResponseSerializer(serializers.Serializer[dict[str, Any]]):
     occurrence = OccurrenceSerializer()
+    rewards = RewardSummarySerializer(
+        allow_null=True, help_text="The reversal of the reopened completion's reward, if any."
+    )

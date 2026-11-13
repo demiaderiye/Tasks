@@ -7,7 +7,6 @@ from apps.accounts.request_user import authenticated_user
 from apps.sync.feed import build_change_feed
 from apps.sync.operations import SyncContext, process_operations
 from apps.sync.serializers import SyncRequestSerializer, SyncResponseSerializer
-from apps.tasks.scheduling import extend_windows_for_user
 
 
 class SyncView(APIView):
@@ -24,8 +23,6 @@ class SyncView(APIView):
             SyncContext(user=user, serializer_context=serializer_context),
             payload.incoming_operations(),
         )
-        # POST, so materializing occurrences here is allowed; the feed then includes them.
-        extend_windows_for_user(user)
         feed = build_change_feed(user, payload.validated_data["cursor"])
 
         body = {
@@ -34,6 +31,7 @@ class SyncView(APIView):
                 "categories": feed.categories,
                 "tasks": feed.tasks,
                 "occurrences": feed.occurrences,
+                "replaced_occurrence_tasks": feed.replaced_occurrence_tasks,
             },
             "cursor": feed.cursor,
         }

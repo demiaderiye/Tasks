@@ -7,9 +7,13 @@ level curves) belong in the progression app's own config module, not here.
 
 from datetime import timedelta
 
-# How far ahead recurring occurrences are materialized. Large enough for offline use and
-# upcoming-task views; small enough to keep the occurrence table bounded.
+# How far ahead devices receive (virtual) occurrences when they sync. Large enough for
+# offline use and upcoming-task views; nothing is stored for these dates.
 OCCURRENCE_WINDOW_DAYS = 30
+
+# How far back the latest instance of a recurring task is looked for when deciding what
+# is overdue. Bounds read-time expansion; an older pending recurring instance is history.
+OVERDUE_LOOKBACK_DAYS = 90
 
 TASK_DIFFICULTY_MIN = 1
 TASK_DIFFICULTY_MAX = 5
@@ -23,3 +27,11 @@ MAX_RECURRENCE_INTERVAL = 99
 MAX_COMPLETION_BACKDATE = timedelta(days=7)
 # Tolerated device clock drift for completion timestamps that appear to be in the future.
 COMPLETION_CLOCK_SKEW = timedelta(minutes=5)
+
+# Per-task reminders. The server stores the settings; devices schedule the local
+# notifications (they must work offline). A repeating reminder fires every N minutes until
+# the occurrence is completed, the occurrence's day ends, or MAX_REMINDER_REPEATS extra
+# reminders have fired, whichever comes first, so a forgotten task cannot nag all night.
+REMINDER_REPEAT_INTERVAL_MIN_MINUTES = 5
+REMINDER_REPEAT_INTERVAL_MAX_MINUTES = 240
+MAX_REMINDER_REPEATS = 12

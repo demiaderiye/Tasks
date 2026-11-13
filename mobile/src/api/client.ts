@@ -4,7 +4,7 @@ import { tokenStorage } from '@/features/auth/tokenStorage';
 import { ApiError, NetworkError } from './errors';
 import type { ApiErrorPayload, TokenPair } from './types';
 
-type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'DELETE';
+type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
 export interface RequestOptions {
   method?: HttpMethod;

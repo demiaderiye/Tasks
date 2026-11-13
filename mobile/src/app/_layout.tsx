@@ -11,8 +11,12 @@ import { LoadingState } from '@/components/StatusViews';
 import { colors } from '@/constants/theme';
 import { expireSession } from '@/features/auth/session';
 import { useSessionStore } from '@/features/auth/sessionStore';
+import { configureNotificationPresentation } from '@/features/reminders/reminderScheduler';
+import { useReminderScheduler } from '@/features/reminders/useReminderScheduler';
 import { useSyncCoordinator } from '@/features/sync/useSyncCoordinator';
 import { DATABASE_NAME, migrateDatabase } from '@/storage/database';
+
+configureNotificationPresentation();
 
 function createQueryClient() {
   return new QueryClient({
@@ -70,6 +74,8 @@ function SessionNavigator() {
           <Stack.Screen name="tasks/[id]/index" options={{ title: 'Task' }} />
           <Stack.Screen name="tasks/[id]/edit" options={{ title: 'Edit task' }} />
           <Stack.Screen name="categories" options={{ title: 'Categories' }} />
+          <Stack.Screen name="character/allocate" options={{ title: 'Allocate points' }} />
+          <Stack.Screen name="character/rewards" options={{ title: 'Reward history' }} />
         </Stack.Protected>
         <Stack.Protected guard={status === 'signedOut'}>
           <Stack.Screen name="login" options={{ headerShown: false }} />
@@ -82,5 +88,6 @@ function SessionNavigator() {
 
 function SyncCoordinator() {
   useSyncCoordinator();
+  useReminderScheduler();
   return null;
 }

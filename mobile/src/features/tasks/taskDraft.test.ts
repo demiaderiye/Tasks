@@ -26,6 +26,8 @@ const existingTask: Task = {
   difficulty: 3,
   due_date: null,
   due_time: '07:30:00',
+  reminder_time: '07:00:00',
+  reminder_repeat_interval_minutes: 10,
   timezone: 'UTC',
   is_active: true,
   recurrence: {
@@ -36,6 +38,7 @@ const existingTask: Task = {
     start_date: TODAY,
     end_date: null,
   },
+  schedule_version: 1,
   created_at: '2026-11-01T00:00:00Z',
   updated_at: '2026-11-01T00:00:00Z',
 };
@@ -102,5 +105,47 @@ describe('changedFields', () => {
     );
 
     expect(changedFields(existingTask, draft)).toEqual({ title: 'Gym (heavy)', difficulty: 5 });
+  });
+
+  describe('reminders', () => {
+    it('sends no repeat interval unless repeating is on', () => {
+      const once = formValuesToDraft(
+        values({ dueDate: TODAY, reminderTime: '09:00', repeatIntervalMinutes: 30 }),
+      );
+      const repeating = formValuesToDraft(
+        values({ dueDate: TODAY, reminderTime: '09:00', repeatReminder: true }),
+      );
+
+      expect(once.reminder_repeat_interval_minutes).toBeNull();
+      expect(repeating.reminder_repeat_interval_minutes).toBe(15);
+    });
+
+    it('drops the repeat when the reminder itself is cleared', () => {
+      const draft = formValuesToDraft(values({ reminderTime: null, repeatReminder: true }));
+
+      expect(draft.reminder_time).toBeNull();
+      expect(draft.reminder_repeat_interval_minutes).toBeNull();
+    });
+
+    it('requires a due date for a one-time reminder', () => {
+      const undated = taskFormSchema.safeParse(values({ reminderTime: '09:00' }));
+      const recurring = taskFormSchema.safeParse(
+        values({ scheduleType: 'recurring', reminderTime: '09:00' }),
+      );
+
+      expect(undated.success).toBe(false);
+      expect(recurring.success).toBe(true);
+    });
+
+    it('loads and round-trips existing reminder settings', () => {
+      const form = taskToFormValues(existingTask, TODAY);
+
+      expect([form.reminderTime, form.repeatReminder, form.repeatIntervalMinutes]).toEqual([
+        '07:00',
+        true,
+        10,
+      ]);
+      expect(changedFields(existingTask, formValuesToDraft(form))).toEqual({});
+    });
   });
 });

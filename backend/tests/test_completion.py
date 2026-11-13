@@ -4,11 +4,12 @@ import pytest
 from django.db import IntegrityError, transaction
 from django.urls import reverse
 
+from apps.tasks.completion import CompletionRequest, complete_occurrence, reopen_occurrence
 from apps.tasks.events import task_completed, task_completion_reopened
 from apps.tasks.models import CompletionSource, TaskCompletion
 from apps.tasks.services import set_task_archived
 from tests.conftest import NOW, TODAY
-from tests.factories import daily, make_task
+from tests.factories import daily, make_task, occurrence_of
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("frozen_time")]
 
@@ -28,7 +29,7 @@ def daily_task(user):
 
 @pytest.fixture
 def today_occurrence(daily_task):
-    return daily_task.occurrences.get(scheduled_for=TODAY)
+    return occurrence_of(daily_task, TODAY)
 
 
 class TestComplete:
@@ -46,10 +47,15 @@ class TestComplete:
 
         assert retry.status_code == 200
         assert retry.json()["completion"]["id"] == first.json()["completion"]["id"]
-        assert TaskCompletion.objects.filter(occurrence=today_occurrence).count() == 1
+        assert (
+            TaskCompletion.objects.filter(
+                task=today_occurrence.task, occurrence_key=today_occurrence.instance
+            ).count()
+            == 1
+        )
 
     def test_future_recurring_occurrence_is_rejected(self, auth_client, daily_task):
-        tomorrow = daily_task.occurrences.get(scheduled_for=TODAY + timedelta(days=1))
+        tomorrow = occurrence_of(daily_task, TODAY + timedelta(days=1))
 
         response = auth_client.post(complete_url(tomorrow))
 
@@ -59,7 +65,7 @@ class TestComplete:
     def test_missed_recurring_occurrence_is_rejected(self, user, auth_client, frozen_time):
         task = make_task(user, recurrence=daily(TODAY))
         frozen_time.move_to(NOW + timedelta(days=2))
-        old = task.occurrences.get(scheduled_for=TODAY)
+        old = occurrence_of(task, TODAY)
 
         response = auth_client.post(complete_url(old))
 
@@ -73,14 +79,14 @@ class TestComplete:
         task = make_task(user, recurrence=daily(TODAY, end_date=TODAY))
         frozen_time.move_to(NOW + timedelta(days=3))
 
-        response = auth_client.post(complete_url(task.occurrences.get()))
+        response = auth_client.post(complete_url(occurrence_of(task, TODAY)))
 
         assert response.status_code == 201
 
     def test_one_time_task_can_be_completed_early(self, user, auth_client):
         task = make_task(user, due_date=TODAY + timedelta(days=10))
 
-        response = auth_client.post(complete_url(task.occurrences.get()))
+        response = auth_client.post(complete_url(occurrence_of(task)))
 
         assert response.status_code == 201
 
@@ -104,6 +110,30 @@ class TestComplete:
         assert auth_client.post(url).status_code == 404
 
 
+class TestOccurrenceKeys:
+    @pytest.mark.parametrize(
+        "raw", ["not-a-key", "00000000-0000-0000-0000-000000000000:2026-13-40"]
+    )
+    def test_malformed_or_unknown_keys_are_not_found(self, auth_client, raw):
+        response = auth_client.post(f"/api/v1/occurrences/{raw}/complete/")
+
+        assert response.status_code == 404
+
+    def test_date_the_schedule_does_not_generate_is_rejected(self, user, auth_client):
+        task = make_task(user, recurrence=daily(TODAY, interval=2))
+
+        response = auth_client.post(complete_url(occurrence_of(task, TODAY + timedelta(days=1))))
+
+        assert response.status_code == 409
+        assert response.json()["error"]["code"] == "occurrence_cancelled"
+        assert not TaskCompletion.objects.exists()
+
+    def test_another_users_key_is_not_found(self, other_client, today_occurrence):
+        response = other_client.get(reverse("occurrence-detail", args=[today_occurrence.id]))
+
+        assert response.status_code == 404
+
+
 class TestCompletedAtValidation:
     def test_offline_completion_from_yesterday_is_judged_as_of_yesterday(
         self, user, auth_client, frozen_time
@@ -111,7 +141,7 @@ class TestCompletedAtValidation:
         frozen_time.move_to(NOW - timedelta(days=1))
         task = make_task(user, recurrence=daily(TODAY - timedelta(days=1)))
         frozen_time.move_to(NOW)
-        yesterday = task.occurrences.get(scheduled_for=TODAY - timedelta(days=1))
+        yesterday = occurrence_of(task, TODAY - timedelta(days=1))
         url = complete_url(yesterday)
 
         # As of today it is superseded (missed); as of when the user tapped, it was due.
@@ -148,7 +178,9 @@ class TestReopen:
 
         assert reopened.status_code == 200
         assert reopened.json()["occurrence"]["state"] == "due_today"
-        completions = TaskCompletion.objects.filter(occurrence=today_occurrence)
+        completions = TaskCompletion.objects.filter(
+            task=today_occurrence.task, occurrence_key=today_occurrence.instance
+        )
         assert completions.count() == 2
         assert completions.filter(reopened_at__isnull=True).count() == 1
 
@@ -160,7 +192,7 @@ class TestReopen:
 
     def test_cannot_reopen_once_missed(self, user, auth_client, frozen_time):
         task = make_task(user, recurrence=daily(TODAY))
-        occurrence = task.occurrences.get(scheduled_for=TODAY)
+        occurrence = occurrence_of(task, TODAY)
         auth_client.post(complete_url(occurrence))
         frozen_time.move_to(NOW + timedelta(days=2))
 
@@ -170,43 +202,108 @@ class TestReopen:
         assert response.json()["error"]["code"] == "occurrence_missed"
 
 
-class TestEvents:
-    def test_completion_and_reopen_publish_events_after_commit(
-        self, auth_client, today_occurrence, django_capture_on_commit_callbacks
+@pytest.fixture
+def received_events():
+    """Events in dispatch order as ``(kind, event)`` pairs."""
+    received = []
+
+    def on_completed(sender, event, **kwargs):
+        received.append(("completed", event))
+
+    def on_reopened(sender, event, **kwargs):
+        received.append(("reopened", event))
+
+    task_completed.connect(on_completed)
+    task_completion_reopened.connect(on_reopened)
+    yield received
+    task_completed.disconnect(on_completed)
+    task_completion_reopened.disconnect(on_reopened)
+
+
+class TestCompletionEventContract:
+    """The relationship the reward ledger relies on (see apps/tasks/events.py)."""
+
+    def test_each_cycle_has_its_own_completion_and_one_event_per_transition(
+        self, user, today_occurrence, received_events
     ):
-        received = []
+        first = complete_occurrence(user, CompletionRequest(today_occurrence.id))
+        complete_occurrence(user, CompletionRequest(today_occurrence.id))  # retry: no event
+        reopen = reopen_occurrence(user, today_occurrence.id)
+        reopen_occurrence(user, today_occurrence.id)  # already open: no event
+        second = complete_occurrence(user, CompletionRequest(today_occurrence.id))
 
-        def on_completed(sender, event, **kwargs):
-            received.append(("completed", event))
+        assert [kind for kind, _ in received_events] == ["completed", "reopened", "completed"]
+        first_id = first.completion.id
+        assert received_events[0][1].completion_id == first_id
+        assert received_events[1][1].completion_id == first_id
+        assert reopen.completion is not None
+        assert reopen.completion.id == first_id
+        # Re-completing creates a new row instead of reactivating the reopened one.
+        assert second.completion.id != first_id
+        assert received_events[2][1].completion_id == second.completion.id
+        first_row = TaskCompletion.objects.get(pk=first_id)
+        assert first_row.reopened_at is not None
 
-        def on_reopened(sender, event, **kwargs):
-            received.append(("reopened", event))
+    def test_event_carries_the_reward_inputs(self, user, today_occurrence, received_events):
+        complete_occurrence(user, CompletionRequest(today_occurrence.id))
 
-        task_completed.connect(on_completed)
-        task_completion_reopened.connect(on_reopened)
+        event = received_events[0][1]
+        task = today_occurrence.task
+        assert event.occurrence_key == today_occurrence.id
+        assert event.task_id == task.id
+        assert event.user_id == user.id
+        assert event.difficulty == task.difficulty
+        assert event.category_id == task.category_id
+        assert event.completed_at == NOW
+
+    def test_reopening_an_open_occurrence_reports_no_completion(self, user, today_occurrence):
+        result = reopen_occurrence(user, today_occurrence.id)
+
+        assert result.completion is None
+
+    def test_events_are_dispatched_inside_the_completion_transaction(self, user, today_occurrence):
+        # A failing receiver must undo the completion, so a consumer such as the reward
+        # ledger can never miss a completion that was committed.
+        def failing_receiver(sender, event, **kwargs):
+            raise RuntimeError("consumer failed")
+
+        task_completed.connect(failing_receiver)
         try:
-            with django_capture_on_commit_callbacks(execute=True):
-                auth_client.post(complete_url(today_occurrence))
-                auth_client.post(complete_url(today_occurrence))  # retry: no new event
-                auth_client.post(reopen_url(today_occurrence))
+            with pytest.raises(RuntimeError):
+                complete_occurrence(user, CompletionRequest(today_occurrence.id))
         finally:
-            task_completed.disconnect(on_completed)
-            task_completion_reopened.disconnect(on_reopened)
+            task_completed.disconnect(failing_receiver)
 
-        assert [kind for kind, _ in received] == ["completed", "reopened"]
-        completed_event = received[0][1]
-        assert completed_event.occurrence_id == today_occurrence.id
-        assert completed_event.difficulty == today_occurrence.task.difficulty
-        assert received[1][1].completion_id == completed_event.completion_id
+        assert not TaskCompletion.objects.exists()
+
+    def test_failing_reopen_receiver_keeps_the_completion_active(self, user, today_occurrence):
+        completion = complete_occurrence(user, CompletionRequest(today_occurrence.id)).completion
+
+        def failing_receiver(sender, event, **kwargs):
+            raise RuntimeError("consumer failed")
+
+        task_completion_reopened.connect(failing_receiver)
+        try:
+            with pytest.raises(RuntimeError):
+                reopen_occurrence(user, today_occurrence.id)
+        finally:
+            task_completion_reopened.disconnect(failing_receiver)
+
+        completion.refresh_from_db()
+        assert completion.reopened_at is None
 
 
 class TestConstraints:
     def test_database_rejects_second_active_completion(self, today_occurrence):
-        TaskCompletion.objects.create(
-            occurrence=today_occurrence, completed_at=NOW, source=CompletionSource.ONLINE
-        )
+        fields = {
+            "task": today_occurrence.task,
+            "schedule": today_occurrence.task.schedules.get(),
+            "occurrence_key": today_occurrence.instance,
+            "scheduled_for": TODAY,
+            "completed_at": NOW,
+            "source": CompletionSource.ONLINE,
+        }
+        TaskCompletion.objects.create(**fields)
 
         with pytest.raises(IntegrityError), transaction.atomic():
-            TaskCompletion.objects.create(
-                occurrence=today_occurrence, completed_at=NOW, source=CompletionSource.ONLINE
-            )
+            TaskCompletion.objects.create(**fields)

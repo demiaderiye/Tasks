@@ -1,25 +1,37 @@
 """Task domain models.
 
 Ownership: every row is reachable from exactly one ``User`` (category/task directly;
-recurrence/occurrence/completion via task). UUID keys let the mobile client create
-tasks offline with stable identities.
+schedules/completions via task). UUID keys let the mobile client create tasks offline
+with stable identities.
+
+Scheduled occurrences are *virtual*: computed from ``TaskSchedule`` versions by
+``apps.tasks.timeline``. Only meaningful state is stored: the task, each schedule
+revision, and completions (docs/architecture.md §3).
 
 Deletion: tasks are archived, never deleted, so completion history survives. Cascades
 only fire on account deletion, when the user's data is intentionally removed.
 """
 
 import uuid
+from datetime import date, time
 
 from django.conf import settings
-from django.contrib.postgres.fields import ArrayField
+from django.contrib.postgres.constraints import ExclusionConstraint
+from django.contrib.postgres.fields import (
+    ArrayField,
+    DateRangeField,
+    RangeBoundary,
+    RangeOperators,
+)
 from django.core.validators import RegexValidator
 from django.db import models
-from django.db.models import Q
+from django.db.models import Func, Q
 from django.db.models.functions import Lower
 
 from apps.core.models import TimestampedModel
 from apps.tasks import config
 from apps.tasks.recurrence import Frequency
+from apps.tasks.timeline import ScheduleKind
 
 HEX_COLOR_REGEX = r"^#[0-9A-Fa-f]{6}$"
 
@@ -62,6 +74,8 @@ class TaskPriority(models.IntegerChoices):
 
 
 class Task(TimestampedModel):
+    """The persistent activity. Its identity never changes when its schedule does."""
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="tasks"
@@ -74,14 +88,13 @@ class Task(TimestampedModel):
     priority = models.PositiveSmallIntegerField(
         choices=TaskPriority.choices, default=TaskPriority.MEDIUM
     )
-    # Effort, 1-5. Phase 2 progression reads this; no reward math lives in this app.
+    # Effort, 1-5. Progression reads it at completion time; rewards store their amounts.
     difficulty = models.PositiveSmallIntegerField(default=config.TASK_DIFFICULTY_DEFAULT)
-    # One-time tasks only; recurring tasks schedule through TaskRecurrenceRule.
-    due_date = models.DateField(null=True, blank=True)
-    due_time = models.TimeField(null=True, blank=True)
-    # IANA zone captured from user settings when the schedule is set, so due_at values
-    # stay deterministic if the user later changes their timezone.
-    timezone = models.CharField(max_length=64)
+    # Local time of day to remind on each occurrence's date (dated occurrences only).
+    reminder_time = models.TimeField(null=True, blank=True)
+    # Minutes between follow-up reminders while the occurrence stays incomplete;
+    # null = remind once. Delivery is scheduled on the device (see config).
+    reminder_repeat_interval_minutes = models.PositiveSmallIntegerField(null=True, blank=True)
     is_active = models.BooleanField(default=True)
 
     class Meta:
@@ -102,91 +115,180 @@ class Task(TimestampedModel):
                 condition=Q(priority__in=TaskPriority.values), name="task_priority_valid"
             ),
             models.CheckConstraint(condition=~Q(title=""), name="task_title_not_empty"),
+            models.CheckConstraint(
+                condition=Q(reminder_repeat_interval_minutes__isnull=True)
+                | Q(
+                    reminder_time__isnull=False,
+                    reminder_repeat_interval_minutes__gte=config.REMINDER_REPEAT_INTERVAL_MIN_MINUTES,
+                    reminder_repeat_interval_minutes__lte=config.REMINDER_REPEAT_INTERVAL_MAX_MINUTES,
+                ),
+                name="task_reminder_repeat_valid",
+            ),
         )
 
     def __str__(self) -> str:
         return self.title
 
     @property
+    def current_schedule(self) -> "TaskSchedule":
+        """The governing version. Uses ``prefetch_related("schedules")`` when present."""
+        current = [s for s in self.schedules.all() if s.effective_until is None]
+        if len(current) != 1:
+            raise TaskSchedule.DoesNotExist(f"Task {self.id} has no single current schedule.")
+        return current[0]
+
+    @property
     def is_recurring(self) -> bool:
-        return hasattr(self, "recurrence_rule")
+        return self.current_schedule.kind == ScheduleKind.RECURRING
+
+    # Read-only views of the current schedule, so the task API keeps its Phase 1 shape
+    # (due_date / due_time / timezone / recurrence). Writes go through update_task,
+    # which appends a schedule version; these are not ORM fields and cannot be filtered.
+    @property
+    def due_date(self) -> date | None:
+        return self.current_schedule.due_date
+
+    @property
+    def due_time(self) -> time | None:
+        return self.current_schedule.due_time
+
+    @property
+    def timezone(self) -> str:
+        return self.current_schedule.timezone
+
+    @property
+    def recurrence_schedule(self) -> "TaskSchedule | None":
+        return self.current_schedule if self.is_recurring else None
 
 
-class TaskRecurrenceRule(TimestampedModel):
-    task = models.OneToOneField(
-        Task, on_delete=models.CASCADE, primary_key=True, related_name="recurrence_rule"
+class DateRangeFunc(Func):
+    """``daterange(from, until, '[)')`` for the schedule overlap exclusion constraint."""
+
+    function = "DATERANGE"
+    output_field = DateRangeField()
+
+
+class TaskSchedule(models.Model):
+    """One immutable revision of when a task occurs.
+
+    A schedule change appends a version effective from the user's local today and closes
+    the previous one (``effective_until``); that is the only write a version ever gets
+    after creation. Versions of a task never overlap (exclusion constraint) and exactly
+    one is open-ended (the current one). A same-day revision leaves an empty range.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    task = models.ForeignKey(Task, on_delete=models.CASCADE, related_name="schedules")
+    version = models.PositiveIntegerField()
+    kind = models.CharField(max_length=10, choices=[(k.value, k.name) for k in ScheduleKind])
+    # IANA zone captured from user settings when the version is created, so due times
+    # stay deterministic if the user later changes their timezone.
+    timezone = models.CharField(max_length=64)
+    due_time = models.TimeField(null=True, blank=True)
+    # One-time only (NULL = undated).
+    due_date = models.DateField(null=True, blank=True)
+    # Recurring only ("" for one-time, the Django convention for an absent string).
+    frequency = models.CharField(
+        max_length=10, blank=True, default="", choices=[(f.value, f.name) for f in Frequency]
     )
-    frequency = models.CharField(max_length=10, choices=[(f.value, f.name) for f in Frequency])
     interval = models.PositiveSmallIntegerField(default=1)
     weekdays = ArrayField(models.PositiveSmallIntegerField(), default=list, blank=True)
     month_day = models.PositiveSmallIntegerField(null=True, blank=True)
-    start_date = models.DateField()
+    start_date = models.DateField(null=True, blank=True)
     end_date = models.DateField(null=True, blank=True)
-    # Bookkeeping: last local date for which occurrences have been materialized.
-    generated_until = models.DateField()
+    # Half-open local-date range this version governs: [effective_from, effective_until).
+    effective_from = models.DateField()
+    effective_until = models.DateField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
+        ordering = ("task", "version")
         constraints = (
+            models.UniqueConstraint(fields=("task", "version"), name="schedule_unique_version"),
+            models.UniqueConstraint(
+                fields=("task",),
+                condition=Q(effective_until__isnull=True),
+                name="schedule_one_current_per_task",
+            ),
+            ExclusionConstraint(
+                name="schedule_ranges_do_not_overlap",
+                expressions=(
+                    ("task", RangeOperators.EQUAL),
+                    (
+                        DateRangeFunc("effective_from", "effective_until", RangeBoundary()),
+                        RangeOperators.OVERLAPS,
+                    ),
+                ),
+            ),
+            models.CheckConstraint(
+                condition=Q(effective_until__isnull=True)
+                | Q(effective_until__gte=models.F("effective_from")),
+                name="schedule_range_ordered",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    Q(
+                        kind=ScheduleKind.ONE_TIME,
+                        frequency="",
+                        start_date__isnull=True,
+                        end_date__isnull=True,
+                        month_day__isnull=True,
+                        weekdays__len=0,
+                    )
+                    | (
+                        Q(kind=ScheduleKind.RECURRING, start_date__isnull=False)
+                        & Q(due_date__isnull=True)
+                        & ~Q(frequency="")
+                    )
+                ),
+                name="schedule_fields_match_kind",
+            ),
             models.CheckConstraint(
                 condition=Q(interval__gte=1, interval__lte=config.MAX_RECURRENCE_INTERVAL),
-                name="recurrence_interval_range",
+                name="schedule_interval_range",
             ),
             models.CheckConstraint(
                 condition=Q(end_date__isnull=True) | Q(end_date__gte=models.F("start_date")),
-                name="recurrence_end_after_start",
+                name="schedule_end_after_start",
             ),
             models.CheckConstraint(
                 condition=~Q(frequency=Frequency.WEEKLY)
                 | Q(weekdays__len__gte=1, weekdays__contained_by=list(range(7))),
-                name="recurrence_weekly_has_valid_weekdays",
+                name="schedule_weekly_has_valid_weekdays",
             ),
             models.CheckConstraint(
                 condition=~Q(frequency=Frequency.MONTHLY) | Q(month_day__gte=1, month_day__lte=31),
-                name="recurrence_monthly_has_valid_day",
+                name="schedule_monthly_has_valid_day",
             ),
         )
 
     def __str__(self) -> str:
-        return f"{self.frequency} rule for {self.task_id}"
+        return f"v{self.version} {self.kind} schedule of {self.task_id}"
 
 
-class TaskOccurrence(TimestampedModel):
-    """One scheduled instance of a task; the unit that gets completed.
+class LegacyTaskOccurrence(TimestampedModel):
+    """Frozen rows from the materialized-occurrence era (before schedule versions).
 
-    Completion state is derived from ``TaskCompletion`` (see selectors) rather than
-    stored here, so there is a single source of truth. ``updated_at`` is still touched on
-    completion/reopen so the sync change feed picks the occurrence up.
+    Only the old-client compatibility shim still writes here (``create_task`` with a
+    client ``occurrence_id``). The rows let occurrence IDs that older clients still hold
+    (e.g. queued offline operations) resolve to their stable occurrence key, and they
+    remain an audit trail. Safe to drop once no client can send such IDs.
     """
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    task = models.ForeignKey(Task, on_delete=models.CASCADE, related_name="occurrences")
-    # Local calendar date. NULL only for an undated one-time task.
+    task = models.ForeignKey(Task, on_delete=models.CASCADE, related_name="legacy_occurrences")
     scheduled_for = models.DateField(null=True, blank=True)
     due_at = models.DateTimeField(null=True, blank=True)
-    # Tombstone instead of delete when a rule change drops a date, so offline clients
-    # learn about the removal through the change feed.
     is_cancelled = models.BooleanField(default=False)
 
     class Meta:
-        ordering = ("scheduled_for",)
         indexes = (
             models.Index(fields=("scheduled_for",), name="occurrence_scheduled_idx"),
             models.Index(fields=("updated_at",), name="occurrence_updated_idx"),
         )
-        constraints = (
-            # Guards schedule generation against duplicates, including concurrent runs
-            # (bulk_create uses ON CONFLICT DO NOTHING against this index). Cancelled
-            # tombstones are excluded so a re-added date gets a fresh row.
-            models.UniqueConstraint(
-                fields=("task", "scheduled_for"),
-                condition=Q(is_cancelled=False),
-                nulls_distinct=False,
-                name="occurrence_unique_live_date_per_task",
-            ),
-        )
 
     def __str__(self) -> str:
-        return f"{self.task_id} @ {self.scheduled_for}"
+        return f"legacy {self.task_id} @ {self.scheduled_for}"
 
 
 class CompletionSource(models.TextChoices):
@@ -195,28 +297,52 @@ class CompletionSource(models.TextChoices):
 
 
 class TaskCompletion(TimestampedModel):
-    """Append-only completion history. Reopening sets ``reopened_at``; rows are never
-    deleted, and ``id`` is the stable key future reward grants will reference."""
+    """Append-only completion history: one row per complete → (reopen) cycle.
+
+    Reopening sets ``reopened_at``; rows are never deleted. Each row records the logical
+    instance it completed (``occurrence_key``, ``scheduled_for``) and the schedule version
+    that generated it, so history never depends on recomputing a current rule. ``id`` is
+    the key reward grants reference.
+    """
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    occurrence = models.ForeignKey(
-        TaskOccurrence, on_delete=models.CASCADE, related_name="completions"
+    task = models.ForeignKey(Task, on_delete=models.CASCADE, related_name="completions")
+    # RESTRICT: versions are only deleted with their task (account deletion cascades both).
+    schedule = models.ForeignKey(
+        TaskSchedule, on_delete=models.RESTRICT, related_name="completions"
     )
+    # Local part of the occurrence key (see apps.tasks.timeline), unique per task.
+    occurrence_key = models.CharField(max_length=40)
+    scheduled_for = models.DateField(null=True, blank=True)
     completed_at = models.DateTimeField()
     source = models.CharField(max_length=20, choices=CompletionSource.choices)
     reopened_at = models.DateTimeField(null=True, blank=True)
+    # Materialized occurrence this completion was first recorded against (history from
+    # before schedule versions only). SET_NULL: retiring the legacy table loses nothing.
+    legacy_occurrence = models.ForeignKey(
+        LegacyTaskOccurrence,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="completions",
+    )
 
     class Meta:
         ordering = ("-completed_at",)
+        indexes = (
+            models.Index(fields=("task", "scheduled_for"), name="completion_task_date_idx"),
+            models.Index(fields=("updated_at",), name="completion_updated_idx"),
+        )
         constraints = (
-            # At most one active completion per occurrence: the last line of defense
-            # against double-completion from client retries or concurrent requests.
+            # One active completion per logical instance: the last line of defense against
+            # double completion (and so double rewards) from retries, concurrent requests,
+            # other devices, or overlapping schedule versions.
             models.UniqueConstraint(
-                fields=("occurrence",),
+                fields=("task", "occurrence_key"),
                 condition=Q(reopened_at__isnull=True),
-                name="completion_one_active_per_occurrence",
+                name="completion_one_active_per_instance",
             ),
         )
 
     def __str__(self) -> str:
-        return f"Completion {self.id} of {self.occurrence_id}"
+        return f"Completion {self.id} of {self.task_id}:{self.occurrence_key}"

@@ -29,7 +29,8 @@
       "expo-secure-store",
       "@react-native-community/datetimepicker",
       "expo-font",
-      "expo-asset"
+      "expo-asset",
+      ["expo-notifications", { "color": "#5B4BDB" }]
     ],
     "scheme": "taskrpg",
     "experiments": {

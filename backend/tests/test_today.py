@@ -1,11 +1,14 @@
 from datetime import timedelta
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
+from apps.tasks.models import LegacyTaskOccurrence, TaskSchedule
 from apps.tasks.services import set_task_archived
 from tests.conftest import NOW, TODAY
-from tests.factories import daily, make_task
+from tests.factories import daily, make_task, occurrence_of
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("frozen_time")]
 
@@ -41,7 +44,7 @@ def test_today_lists_due_overdue_and_summary(user, auth_client, other_user, froz
 
 def test_summary_counts_completed(user, auth_client):
     task = make_task(user, title="Due today", due_date=TODAY)
-    auth_client.post(reverse("occurrence-complete", args=[task.occurrences.get().id]))
+    auth_client.post(reverse("occurrence-complete", args=[occurrence_of(task).id]))
 
     body = auth_client.get(TODAY_URL).json()
 
@@ -61,11 +64,27 @@ def test_today_uses_users_timezone(user, auth_client):
     assert titles(body["due_today"]) == ["Tomorrow in UTC"]
 
 
-def test_today_does_not_create_occurrences(user, auth_client, frozen_time):
-    task = make_task(user, recurrence=daily(TODAY))
-    count = task.occurrences.count()
+def test_today_writes_nothing_and_needs_no_window_extension(
+    user, auth_client, frozen_time, django_assert_max_num_queries
+):
+    make_task(user, title="Daily", recurrence=daily(TODAY))
     frozen_time.move_to(NOW + timedelta(days=60))
 
-    auth_client.get(TODAY_URL)
+    with django_assert_max_num_queries(12):
+        body = auth_client.get(TODAY_URL).json()
 
-    assert task.occurrences.count() == count
+    assert titles(body["due_today"]) == ["Daily"]  # 60 days later, nothing materialized
+    assert not LegacyTaskOccurrence.objects.exists()
+    assert TaskSchedule.objects.count() == 1
+
+
+def test_query_count_does_not_grow_with_task_count(user, auth_client, django_assert_num_queries):
+    for index in range(3):
+        make_task(user, title=f"Daily {index}", recurrence=daily(TODAY))
+    with CaptureQueriesContext(connection) as few:
+        auth_client.get(TODAY_URL)
+    for index in range(20):
+        make_task(user, title=f"More {index}", recurrence=daily(TODAY))
+
+    with django_assert_num_queries(len(few.captured_queries)):
+        auth_client.get(TODAY_URL)

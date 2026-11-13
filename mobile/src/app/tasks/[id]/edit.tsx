@@ -22,7 +22,7 @@ export default function EditTaskScreen() {
       <TaskForm
         initialValues={taskToFormValues(task, today)}
         categories={categories}
-        scheduleTypeLocked
+        isEditing
         submitLabel="Save changes"
         submitting={update.isPending}
         onSubmit={(values) => {

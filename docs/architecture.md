@@ -1,4 +1,4 @@
-# Architecture — Phase 1 (Task Management Foundation)
+# Architecture — Phase 1 (tasks) and Phase 2 (character progression)
 
 ## 1. Overview
 
@@ -20,11 +20,14 @@ Backend apps:
 | `apps.accounts` | Custom `User` (email login), `UserSettings`, registration/JWT auth, profile |
 | `apps.tasks` | Categories, tasks, recurrence, occurrences, completion, task history |
 | `apps.sync` | Offline operation intake (`SyncOperation` idempotency log) and change feed |
+| `apps.progression` | Characters, attributes, skills, gold, the reward ledger, progression rulesets (§7) |
 | `apps.core` | Cross-cutting API plumbing only: error envelope, domain exception base, pagination |
 
-`apps.sync` depends on `apps.tasks` services; `apps.tasks` never imports `apps.sync`.
-Future RPG apps (`apps.progression`, ...) will depend on `apps.tasks` only through the
-completion event contract (§6).
+`apps.sync` depends on `apps.tasks` and `apps.progression`; `apps.tasks` never imports
+`apps.sync`. `apps.progression` reacts to completions only through the event contract
+(§6). The task *domain* modules (models, services, completion, scheduling, events) never
+import progression; only the occurrence API (`apps/tasks/views.py`, `serializers.py`)
+reads the recorded reward entry so the completion response can include it.
 
 ## 2. Key decisions
 
@@ -34,64 +37,84 @@ completion event contract (§6).
 | Custom `User` (`AbstractUser`, email as login) | Django recommends a custom user from day one; swapping later is a painful migration. |
 | JWT via `djangorestframework-simplejwt` with refresh rotation + blacklist | Stateless access tokens suit mobile; rotation + blacklist give real logout and stolen-refresh mitigation. Tokens kept in `expo-secure-store`. |
 | UUID primary keys for user-owned domain rows | Clients create tasks offline with stable IDs; no enumerable IDs. |
-| Occurrences materialized in a bounded window | Unbounded generation is impossible; virtual-only occurrences give no stable IDs for completion/rewards. |
-| No materialization in GET requests | Rule: GET never mutates. Window extension runs on task writes, on `POST /sync/`, and via the `extend_occurrence_windows` management command (cron). |
-| Completion state derived from `TaskCompletion`, not stored on the occurrence | One source of truth, no drift. A single selector annotates state; history is append-only. |
+| Virtual occurrences, versioned schedules (refactor, 2026-11-13) | Occurrences are computed from `TaskSchedule` versions for the requested range; only tasks, schedule revisions and completions are stored. Deterministic keys give the stable identity materialized rows used to provide, without a rolling window, cron job or tombstones. Tradeoff: reads compute instead of query (bounded ranges, one batched completion query). |
+| GET never mutates | Nothing is materialized anywhere any more, so the rule holds trivially. |
+| Completion state derived from `TaskCompletion` | One source of truth, no drift. History is append-only and self-describing (key, date, schedule version). |
 | Optimistic concurrency for offline edits | Updates carry `base_updated_at`; stale updates are rejected as conflicts and the server copy wins. Never silently overwrites newer server data. |
-| Django signals (`on_commit`) as the completion event contract | Reuses a framework mechanism; no broker. Zero receivers in Phase 1. |
+| Django signals as the completion event contract, sent **inside** the completion transaction | Reuses a framework mechanism; no broker. In-transaction dispatch (Phase 2) makes a completion and its reward commit or roll back together, so a reward can never be lost after a committed completion. Receivers may only do transactional DB work. |
 | Categories are online-only to manage | Keeps the offline op set small for the MVP; categories are read offline. |
-| Task schedule type is immutable | Switching one-time ⇄ recurring would leave old occurrences with ambiguous meaning; users create a new task instead. Recurrence parameters and due dates remain editable. |
-| "Today" = the user's *current* timezone | Today lists, eligibility and window extension follow `UserSettings.timezone`; `Task.timezone` only anchors `due_at`. |
+| Schedule changes are prospective revisions | Any change (including one-time ⇄ recurring) appends a version effective from the user's local today; earlier dates keep the version that governed them, so history keeps its meaning. |
+| "Today" = the user's *current* timezone | Today lists, eligibility and revision dates follow `UserSettings.timezone`; each schedule version's `timezone` only anchors `due_at`. |
 | Mobile UI reads only SQLite | One data path online and offline; TanStack Query wraps local reads (`networkMode: 'always'`) and is invalidated after each sync. |
 
 ## 3. Scheduling and recurrence semantics
 
-- Every task has a **schedule**: one-time (no `TaskRecurrenceRule`) or recurring (has one).
-- All schedule arithmetic is on **local dates** in the task's IANA `timezone`, captured
-  from the user's settings when the task is created or its schedule is changed. Changing
-  the user's timezone later does not shift existing tasks (deterministic history).
-- `due_time` (optional) is combined with each local date to form `due_at`, an aware UTC
-  datetime. DST: local dates are DST-agnostic; for a `due_time` inside a spring-forward
-  gap, Python's zoneinfo (PEP 495, `fold=0`) resolves it to the post-transition instant.
-- Frequencies:
-  - `daily`, every `interval` days from `start_date`.
-  - `weekly`, on the selected `weekdays` (Mon=0..Sun=6), every `interval` weeks, weeks
-    counted from the week containing `start_date`. "Selected weekdays" = weekly, interval 1.
-  - `monthly`, on `month_day` every `interval` months from `start_date`'s month; in months
-    shorter than `month_day` the occurrence falls on the last day of the month.
-  - `end_date` (inclusive) is optional.
-- **Window:** occurrences exist from the task's start up to `today + OCCURRENCE_WINDOW_DAYS`.
-  `generated_until` on the rule records progress; extension resumes from the day after it,
-  so days the user was away are backfilled and show as *missed* rather than disappearing.
-  Generation never starts before the day the schedule was created/changed.
-- **Uniqueness:** `(task, scheduled_for)` is unique; generation uses `bulk_create(ignore_conflicts=True)`,
-  so concurrent extension cannot duplicate.
-- **Rule changes:** past occurrences and completed occurrences are never touched. Pending
-  occurrences from today onward that the new rule no longer produces are *cancelled*
-  (`is_cancelled=True`, a sync-friendly tombstone); dates the new rule produces are created
-  or un-cancelled.
-- **One-time tasks** have exactly one live occurrence (`scheduled_for` = due date, or `NULL`
-  when undated). Editing the due date moves that occurrence in place, keeping its ID.
+**Four identities, never interchangeable:** the *task* (persistent activity, ID never
+changes), the *schedule version* (`TaskSchedule`: when it occurs), the *occurrence*
+(one logical scheduled instance, a virtual value with a stable key), and the *completion*
+(`TaskCompletion`, one row per complete → reopen cycle, the unit rewards reference).
+
+- **Schedule versions.** A task has ordered, immutable versions: one-time (`due_date`,
+  possibly undated) or recurring (frequency rule). Each governs the half-open local-date
+  range `[effective_from, effective_until)`; versions never overlap (PostgreSQL exclusion
+  constraint) and exactly one is current. A change closes the current version and appends
+  one effective from the user's local today (a same-day revision leaves an empty range).
+  The only write a version ever gets after creation is `effective_until`.
+- **Virtual occurrences** (`apps/tasks/timeline.py`, pure; `occurrences.py` merges
+  completions in one query). Recurring versions generate dates inside their range and
+  their own start/end, never before the day they were created (no fabricated backlog).
+  A one-time version may sit before its range (backdated due date) but never after it.
+  Nothing is stored for future dates; no job extends anything.
+- **Occurrence key:** `"<task id>:<YYYY-MM-DD>"`, or `"<task id>:undated:<segment>"`.
+  - *Logical-instance rule:* at most one instance per task per local date, whichever
+    version generates it (by construction, plus the partial unique index on active
+    completions `(task, occurrence_key)`). Overlapping or replaced versions therefore can
+    never yield two rewardable instances for one day.
+  - *One-time segments:* a run of consecutive one-time versions keeps **one** logical
+    instance even when its date moves; a completion carries over, so moving a completed
+    task's date never makes it completable again. Returning to one-time after a recurring
+    period starts a new segment (new work).
+  - Dates, not times: a task occurs at most once per day, so DST and timezone changes
+    can never shift or duplicate a key. Intra-day recurrence would add a time component.
+- All arithmetic is on **local dates** in each version's IANA `timezone` (captured when
+  the version is created). `due_time` + date → `due_at`; inside a spring-forward gap,
+  zoneinfo (`fold=0`) resolves to the post-transition instant.
+- Frequencies: `daily` every `interval` days from `start_date`; `weekly` on `weekdays`
+  (Mon=0..Sun=6) every `interval` weeks counted from the start week; `monthly` on
+  `month_day` every `interval` months (last day in shorter months); `end_date` inclusive.
+- **Conversions** (all prospective; history untouched): one-time → recurring keeps the old
+  completion and generates from today; recurring → one-time keeps past instances and adds
+  the one-time instance; frequency, weekday, due-time and timezone changes apply from
+  today. An overdue instance of an earlier version stays overdue until resolved
+  (one-time) or superseded (recurring); future instances of a replaced version disappear.
 
 ### Occurrence states (derived, relative to "today" in the task's timezone)
 
 | State | Rule |
 |---|---|
 | `completed` | Has an active (not reopened) completion |
-| `cancelled` | `is_cancelled` |
+| `cancelled` | Not generated by the schedule (only seen as a completion error code) |
 | `upcoming` | Pending, `scheduled_for` > today |
 | `due_today` | Pending, `scheduled_for` = today |
 | `unscheduled` | Pending one-time task with no due date |
-| `overdue` | Pending, `scheduled_for` < today, and no later non-cancelled occurrence of the same task is on/before today |
+| `overdue` | Pending, `scheduled_for` < today, and no later instance of the same task is on/before today (search bounded by `OVERDUE_LOOKBACK_DAYS`) |
 | `missed` | Pending recurring occurrence superseded by a later occurrence on/before today |
 
-**Completion eligibility:** task active, occurrence not cancelled, and either one-time (may
-be completed early or late), or recurring with state `due_today`/`overdue` as of the local
-date of `completed_at`. Missed occurrences are history and cannot be completed. Offline
-completions may be backdated at most `MAX_COMPLETION_BACKDATE`.
+**Completion eligibility:** task active, instance generated by the schedule, and either
+one-time (early or late) or recurring with state `due_today`/`overdue` as of the local date
+of `completed_at`. Offline completions may be backdated at most `MAX_COMPLETION_BACKDATE`.
 
-**Reopen** is allowed when the occurrence would again be eligible for completion. Reopening
-marks the completion `reopened_at`; it is never deleted.
+**Schedule revisions vs offline completions:** the instance is looked up in the schedule
+*as it stood at `completed_at`* (versions created later are ignored), then in the current
+schedule (this device's own offline edit synced first). A revision made on another device
+before the completion syncs therefore never invalidates it, and the completion records
+the version that generated the instance. Completions and schedule revisions both lock the
+task row, so they are serialized.
+
+**Reopen** is allowed when the instance would again be completable under the current
+schedule; an instance the current schedule no longer generates cannot be reopened
+(`occurrence_cancelled`), so it is never stranded. Reopening sets `reopened_at`; rows are
+never deleted.
 
 ## 4. Offline synchronization (MVP)
 
@@ -115,19 +138,49 @@ marks the completion `reopened_at`; it is never deleted.
     same occurrence cancels out. Entries already in flight are never merged into; when
     their result arrives, later pending updates are rebased onto the returned
     `updated_at` because they were made on top of that change.
-  - Completing an already completed occurrence / reopening an open one → `applied` no-op
-    returning current state (idempotent by meaning, not only by operation ID).
+  - Completing an already completed instance / reopening an open one → `applied` no-op
+    returning current state (idempotent by meaning, not only by operation ID). Two
+    devices completing the same instance produce one completion.
+  - Occurrence operations send `occurrence_key`. `occurrence_id` is still accepted: older
+    builds send a materialized occurrence UUID (resolved through the frozen
+    `LegacyTaskOccurrence` rows) or a key they received from the new feed.
   - Business-rule failures → `rejected` with an error code; the client rolls back the
     local change.
-- **Change feed:** categories are returned in full (small, bounded set). Tasks and occurrences
-  changed since `cursor` (`updated_at`), occurrences limited to `SYNC_OCCURRENCE_LOOKBACK_DAYS`
-  of history. The cursor is taken *before* reading, minus a small overlap; upserts are
-  idempotent, so overlap is harmless and no committed change is skipped.
-- Before building the change feed the server extends the user's occurrence windows
-  (a POST, so mutation is allowed).
-- Offline-created recurring tasks get occurrences after their first sync; offline-created
-  one-time tasks send a client `occurrence_id` so they can be completed offline.
+- **Change feed:** categories in full; tasks changed since `cursor`; occurrences computed
+  for the device window (`SYNC_OCCURRENCE_LOOKBACK_DAYS` back, `OCCURRENCE_WINDOW_DAYS`
+  ahead, plus every one-time instance). Incrementally it sends every occurrence of tasks
+  changed since the cursor (listed in `replaced_occurrence_tasks`: the device drops its
+  non-pending rows for them first), dates that entered the window since the last sync, and
+  instances whose completion changed. The cursor is taken *before* reading, minus a small
+  overlap; upserts are idempotent, so overlap is harmless.
+- The device runs no recurrence engine. One-time instances get deterministic keys, so they
+  can be completed before the first sync; recurring instances (and those after an offline
+  schedule edit) arrive with the next sync. The SQLite v3 migration re-keyed cached rows
+  and queued operations from row UUIDs to keys.
 - **No rewards are computed on the client** — not now, not in later phases.
+
+## 4a. Task reminders
+
+- Settings live on the task (`reminder_time`, `reminder_repeat_interval_minutes`), so
+  they sync like any other task field (`task.create` / `task.update`, change feed).
+- Delivery is **local notifications** (`expo-notifications`), scheduled on the device.
+  They fire offline and need no push infrastructure.
+- The first reminder fires at the reminder time on each occurrence's date, in the task's
+  timezone (the same zone that anchors `due_at`). With an interval, follow-ups fire every
+  N minutes until the occurrence is completed, its day ends, or `MAX_REMINDER_REPEATS`
+  (12) follow-ups have fired. Bounds live in `apps/tasks/config.py`, mirrored by
+  `mobile/src/constants/tasks.ts`.
+- `reminderScheduler.reconcileReminders` replaces the app's pending reminders with a
+  fresh plan after every local task write, every sync, settings changes and app
+  foregrounding. A completed occurrence (even offline) is simply absent from the next
+  plan, which cancels its follow-ups. The plan keeps the soonest 60 notifications from
+  the next 7 days, under iOS's 64-pending limit.
+- Notification permission is requested when the user first saves a task with a
+  reminder, or turns notifications on in Settings. `UserSettings.notifications_enabled`
+  is the master switch. Sign-out cancels pending reminders so task titles don't appear
+  on the lock screen.
+- Android delivers with `bestEffort` timing (no exact-alarm permission), so a reminder
+  can arrive a few minutes late under Doze.
 
 ## 5. Testing and quality
 
@@ -138,20 +191,86 @@ marks the completion `reopened_at`; it is never deleted.
   Pure logic (occurrence state, outbox coalescing, sync result application) is tested in isolation.
 - CI: GitHub Actions jobs for backend (PG service) and mobile.
 
-## 6. Future RPG integration boundary
+## 6. Task ↔ progression integration boundary
 
-- **Stable identifiers:** `TaskCompletion.id` (UUID) is the unit of reward. A Phase 2
-  `RewardGrant` will have a unique FK/UUID to it, making reward processing idempotent.
-- **Event contract** (`apps/tasks/events.py`): `task_completed` and `task_completion_reopened`
-  Django signals, sent with frozen dataclasses after commit:
-  `TaskCompletedEvent(completion_id, occurrence_id, task_id, user_id, difficulty, category_id, completed_at, scheduled_for)`.
-  The progression app subscribes; task code never imports progression code.
-- **Reopen semantics:** a reopened completion is an explicit event, so progression can
-  reverse or hold rewards — the history row remains.
-- **Category → skill mapping** will be a separate configuration table owned by progression,
-  keyed by category ID; categories carry no RPG fields.
-- **Difficulty** (1–5) is stored on the task; any XP/gold math lives in progression config,
-  never in `apps.tasks`.
+- **Stable identifiers:** `TaskCompletion.id` (UUID) is the unit of reward. Completing an
+  occurrence creates a new completion row and reopening marks it `reopened_at`; a
+  reopened row never becomes active again. One completion is therefore exactly one
+  complete → (optional) reopen cycle, and the ledger allows one grant and one reversal per
+  completion (DB-unique on `(task_completion, kind)`). Pinned by
+  `tests/test_completion.py::TestCompletionEventContract`.
+- **Event contract** (`apps/tasks/events.py`): `task_completed` and
+  `task_completion_reopened` Django signals carrying frozen dataclasses
+  (`TaskCompletedEvent(completion_id, occurrence_key, schedule_id, task_id, user_id,
+  category_id, difficulty, scheduled_for, completed_at)`), dispatched with `send()` inside the
+  completion transaction; a receiver that raises aborts the completion. Task code never
+  imports progression code; `apps/progression/receivers.py` connects to the signals.
+- **Category → skill mapping** is `CategorySkill`, owned by progression; categories carry
+  no RPG fields. **Difficulty** (1–5) stays on the task; all reward math lives in
+  `apps/progression/config.py` and `rewards.py`.
 - **Godot client** uses the same versioned `/api/v1/` endpoints and JWT auth.
-- **Gameplay config** lives in `apps/tasks/config.py` (scheduling rules) and future
-  `apps/progression/config.py`; environment config lives in `config/settings.py` via env vars.
+- **Config:** scheduling rules in `apps/tasks/config.py`, game balance in
+  `apps/progression/config.py`, environment config in `config/settings.py` via env vars.
+
+## 7. Character progression (Phase 2)
+
+**Rulesets and versioning.** `apps/progression/config.py` defines typed, versioned
+`ProgressionRuleset`s (level curves, rewards by difficulty, attribute points per level,
+attribute cap, default skill) and data-driven catalogs (classes with starting
+attributes, attributes, skills). Each character stores `ruleset_version` and every ledger
+entry stores the version that priced it. Published rulesets are never edited; a rebalance
+adds a version and migrates characters explicitly.
+
+**Level curve.** Advancing from level L costs `floor(100 × L^1.5)` XP (skills: base 50).
+The floor is computed with an exact integer root, so thresholds are identical on every
+platform. Cumulative thresholds are precomputed once per curve and looked up by binary
+search. Character levels cap at 50 and skill levels at 25; XP beyond the cap is still
+recorded so reversals stay exact. Stored XP and gold are integers (BigInteger).
+
+**Attribute points follow the highest level ever reached.** The level always follows
+total XP, so a reversal can lower it. Attribute points (3 per level) are paid only the
+first time a level is reached and are never taken back. Allocations therefore stay valid
+after a reversal, and complete/reopen cycles cannot farm points. Allocation is permanent
+(no respec), validated server-side, and serialized by a lock on the character row.
+
+**Reward ledger.** `RewardGrant` is one append-only ledger for XP, gold and skill XP
+(lines in `RewardSkillXp`). Amounts are signed: a reversal copies its grant's recorded
+amounts negated, never re-pricing them. Every stored balance (`Character.total_xp`,
+`gold`, `SkillProgress.total_xp`) equals the sum of the character's entries and changes
+only in the transaction that writes the entry. Gold uses this same ledger instead of a
+separate currency table; future spending can add a new entry kind.
+
+**Idempotency and concurrency.** The reward is written inside the completion transaction
+(§6). The ledger locks the character row; the completion service already holds the
+task lock, so the lock order is always task → character. It then checks for
+an existing entry, and the partial unique index is the database-level guarantee behind
+that check. Retried requests, replayed sync operations, duplicate event processing and
+concurrent requests all resolve to the single existing entry
+(`tests/test_progression_concurrency.py` exercises real two-connection races).
+
+**Policies.**
+- Only completions made after the character was created earn rewards; there is no
+  backfill. Completing tasks without a character stays fully valid, and characters are
+  never created implicitly.
+- Skill XP is split evenly across the skills the task's category maps to. The remainder
+  goes to the earliest skill in catalog order, and unmapped categories train the default
+  skill (Discipline).
+- Reopening is refused (409 `reward_already_spent`) if the character no longer has the
+  gold to return. This can't happen in Phase 2, since nothing spends gold, but it keeps
+  balances non-negative and stops complete → spend → reopen loops from minting gold once
+  spending exists.
+
+**Mobile.**
+- The client never computes rewards or levels; it formats server values.
+- The character sheet is fetched online and cached read-only in the SQLite `meta` table.
+  Offline, it is shown with "Offline · showing data from …", and sign-out's
+  `clearUserData` removes it.
+- Offline completions travel through the existing outbox. Their cards say "Rewards
+  pending sync", and rewards appear only from the server's sync result (`rewards` per
+  operation), after which the sheet is refetched.
+- Creation, allocation, reward history and category skills are online-only, like
+  category management.
+
+**Future combat.** Derived combat stats (health, damage, initiative, crit) will be computed
+from the stored base attributes plus future equipment and are never stored. Classes'
+`focus` attributes are the hook for class-specific abilities.

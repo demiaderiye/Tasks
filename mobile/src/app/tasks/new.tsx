@@ -16,7 +16,7 @@ export default function NewTaskScreen() {
       <TaskForm
         initialValues={defaultFormValues(today)}
         categories={categories}
-        scheduleTypeLocked={false}
+        isEditing={false}
         submitLabel="Create task"
         submitting={create.isPending}
         onSubmit={(values) =>

@@ -62,6 +62,30 @@ const MIGRATIONS: readonly string[] = [
     value TEXT NOT NULL
   );
   `,
+  // 2: per-task reminders.
+  `
+  ALTER TABLE tasks ADD COLUMN reminder_time TEXT;
+  ALTER TABLE tasks ADD COLUMN reminder_repeat_interval_minutes INTEGER;
+  `,
+  // 3: virtual occurrences. Occurrence rows are re-keyed from server row UUIDs to stable
+  // keys ("<task id>:<date | undated:1>"; undated rows only existed for one-time tasks,
+  // segment 1). Queued complete/reopen operations get the same key so they keep
+  // coalescing; their old occurrence_id stays in the payload and the server still
+  // resolves it if a row was missing here. Cancelled tombstones are obsolete.
+  `
+  ALTER TABLE tasks ADD COLUMN schedule_version INTEGER NOT NULL DEFAULT 1;
+  DELETE FROM occurrences WHERE is_cancelled = 1;
+  UPDATE outbox
+     SET payload = json_set(payload, '$.occurrence_key', (
+           SELECT o.task_id || ':' || COALESCE(o.scheduled_for, 'undated:1')
+             FROM occurrences o WHERE o.id = json_extract(outbox.payload, '$.occurrence_id'))),
+         entity_id = (
+           SELECT o.task_id || ':' || COALESCE(o.scheduled_for, 'undated:1')
+             FROM occurrences o WHERE o.id = outbox.entity_id)
+   WHERE type IN ('occurrence.complete', 'occurrence.reopen')
+     AND EXISTS (SELECT 1 FROM occurrences o WHERE o.id = outbox.entity_id);
+  UPDATE occurrences SET id = task_id || ':' || COALESCE(scheduled_for, 'undated:1');
+  `,
 ];
 
 export async function migrateDatabase(db: SQLiteDatabase): Promise<void> {
@@ -97,4 +121,8 @@ export async function setMeta(db: SQLiteDatabase, key: string, value: string): P
     'INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
     [key, value],
   );
+}
+
+export async function deleteMeta(db: SQLiteDatabase, key: string): Promise<void> {
+  await db.runAsync('DELETE FROM meta WHERE key = ?', [key]);
 }

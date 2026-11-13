@@ -16,6 +16,9 @@ from rest_framework.exceptions import APIException, NotFound
 
 from apps.accounts.models import User
 from apps.core.exceptions import DomainError, describe_exception
+from apps.progression.models import RewardKind
+from apps.progression.selectors import completion_reward
+from apps.progression.serializers import RewardSummarySerializer
 from apps.sync.models import OperationStatus, OperationType, SyncOperation
 from apps.tasks.completion import (
     CompletionRequest,
@@ -23,6 +26,7 @@ from apps.tasks.completion import (
     reopen_occurrence,
 )
 from apps.tasks.models import CompletionSource, Task
+from apps.tasks.occurrences import VirtualOccurrence
 from apps.tasks.scheduling import user_today
 from apps.tasks.selectors import owned_tasks
 from apps.tasks.serializers import OccurrenceSerializer, TaskSerializer
@@ -52,6 +56,9 @@ class OperationOutcome:
     status: OperationStatus
     entity: dict[str, Any] | None = None
     error: dict[str, Any] | None = None
+    # Server-confirmed reward (or reversal) for occurrence operations. Stored with the
+    # result, so a replayed operation reports the same reward instead of a new one.
+    rewards: dict[str, Any] | None = None
 
     def as_result(self, operation_id: UUID) -> dict[str, Any]:
         return {
@@ -59,6 +66,7 @@ class OperationOutcome:
             "status": self.status,
             "entity": self.entity,
             "error": self.error,
+            "rewards": self.rewards,
         }
 
 
@@ -69,13 +77,23 @@ class TaskUpdatePayload(serializers.Serializer[None]):
     changes = serializers.DictField()
 
 
-class OccurrenceCompletePayload(serializers.Serializer[None]):
-    occurrence_id = serializers.UUIDField()
-    completed_at = serializers.DateTimeField(required=False)
-
-
 class OccurrenceReferencePayload(serializers.Serializer[None]):
-    occurrence_id = serializers.UUIDField()
+    """Identifies an occurrence by stable key. ``occurrence_id`` is what clients sent
+    before virtual occurrences (a materialized occurrence UUID, still resolvable) and
+    what older builds send with keys they received from the new feed."""
+
+    occurrence_key = serializers.CharField(required=False, max_length=80)
+    occurrence_id = serializers.CharField(required=False, max_length=80)
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        reference = attrs.get("occurrence_key") or attrs.get("occurrence_id")
+        if not reference:
+            raise serializers.ValidationError("Send occurrence_key (or legacy occurrence_id).")
+        return {**attrs, "reference": reference}
+
+
+class OccurrenceCompletePayload(OccurrenceReferencePayload):
+    completed_at = serializers.DateTimeField(required=False)
 
 
 def process_operations(
@@ -140,8 +158,13 @@ def _validated(serializer_class: type[serializers.Serializer[None]], payload: An
     return serializer.validated_data
 
 
-def _applied(entity: dict[str, Any]) -> OperationOutcome:
-    return OperationOutcome(OperationStatus.APPLIED, entity=dict(entity))
+def _applied(entity: dict[str, Any], rewards: dict[str, Any] | None = None) -> OperationOutcome:
+    return OperationOutcome(OperationStatus.APPLIED, entity=dict(entity), rewards=rewards)
+
+
+def _reward_payload(completion_id: UUID | None, kind: RewardKind) -> dict[str, Any] | None:
+    grant = None if completion_id is None else completion_reward(completion_id, kind)
+    return None if grant is None else dict(RewardSummarySerializer(grant).data)
 
 
 def _locked_owned_task(context: SyncContext, task_id: UUID) -> Task:
@@ -155,7 +178,7 @@ def _serialize_task(context: SyncContext, task: Task) -> dict[str, Any]:
     return dict(TaskSerializer(task, context=context.serializer_context).data)
 
 
-def _serialize_occurrence(context: SyncContext, occurrence: Any) -> dict[str, Any]:
+def _serialize_occurrence(context: SyncContext, occurrence: VirtualOccurrence) -> dict[str, Any]:
     occurrence_context = {**context.serializer_context, "today": user_today(context.user)}
     return dict(OccurrenceSerializer(occurrence, context=occurrence_context).data)
 
@@ -209,18 +232,25 @@ def _complete_occurrence(context: SyncContext, payload: dict[str, Any]) -> Opera
     result = complete_occurrence(
         context.user,
         CompletionRequest(
-            occurrence_id=request["occurrence_id"],
+            occurrence=request["reference"],
             source=CompletionSource.OFFLINE_SYNC,
             completed_at=request.get("completed_at"),
         ),
     )
-    return _applied(_serialize_occurrence(context, result.occurrence))
+    return _applied(
+        _serialize_occurrence(context, result.occurrence),
+        _reward_payload(result.completion.id, RewardKind.GRANT),
+    )
 
 
 def _reopen_occurrence(context: SyncContext, payload: dict[str, Any]) -> OperationOutcome:
     request = _validated(OccurrenceReferencePayload, payload)
-    result = reopen_occurrence(context.user, request["occurrence_id"])
-    return _applied(_serialize_occurrence(context, result.occurrence))
+    result = reopen_occurrence(context.user, request["reference"])
+    completion_id = None if result.completion is None else result.completion.id
+    return _applied(
+        _serialize_occurrence(context, result.occurrence),
+        _reward_payload(completion_id, RewardKind.REVERSAL),
+    )
 
 
 HANDLERS: dict[OperationType, Callable[[SyncContext, dict[str, Any]], OperationOutcome]] = {

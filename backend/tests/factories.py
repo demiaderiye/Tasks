@@ -1,9 +1,12 @@
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import date
 
 import factory
 
 from apps.accounts.models import User, UserSettings
+from apps.progression.config import CharacterClass
+from apps.progression.models import Character
+from apps.progression.services import CharacterCreation, create_character
 from apps.tasks.models import Task, TaskCategory, TaskPriority
 from apps.tasks.recurrence import Frequency
 from apps.tasks.services import ClientIdentifiers, RecurrenceInput, TaskInput, create_task
@@ -64,3 +67,39 @@ def daily(start: date, **overrides: object) -> RecurrenceInput:
 def weekly(start: date, weekdays: tuple[int, ...], **overrides: object) -> RecurrenceInput:
     pattern = RecurrenceInput(Frequency.WEEKLY, start_date=start, weekdays=weekdays)
     return replace(pattern, **overrides)
+
+
+def make_character(
+    user: User, character_class: CharacterClass = CharacterClass.WARRIOR, name: str = "Aria"
+) -> Character:
+    """Create a character through the real service (attributes from the class)."""
+    return create_character(user, CharacterCreation(name, character_class)).character
+
+
+def occurrence_key(task: Task, day: date | None = None, *, segment: int = 1) -> str:
+    """The stable occurrence key of ``task``'s instance on ``day`` (undated if None)."""
+    instance = day.isoformat() if day is not None else f"undated:{segment}"
+    return f"{task.id}:{instance}"
+
+
+@dataclass(frozen=True)
+class OccurrenceRef:
+    """Test handle for a virtual occurrence: what clients address by key."""
+
+    task: Task
+    scheduled_for: date | None
+
+    @property
+    def id(self) -> str:
+        return occurrence_key(self.task, self.scheduled_for)
+
+    @property
+    def instance(self) -> str:
+        return self.id.split(":", 1)[1]
+
+
+def occurrence_of(task: Task, day: date | None = None) -> OccurrenceRef:
+    """The occurrence of ``task`` on ``day``; for a one-time task, its due date."""
+    if day is None:
+        day = Task.objects.prefetch_related("schedules").get(pk=task.pk).due_date
+    return OccurrenceRef(task, day)
