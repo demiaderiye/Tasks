@@ -6,6 +6,7 @@ lock the competitor would read the uncommitted-over state and double-spend or do
 """
 
 import threading
+import uuid
 from collections.abc import Callable
 from datetime import timedelta
 
@@ -13,9 +14,11 @@ import pytest
 from django.db import connection, transaction
 
 from apps.progression import ledger
-from apps.progression.config import RULESET_V1, Attribute
-from apps.progression.exceptions import InsufficientAttributePointsError
-from apps.progression.models import Character, RewardGrant
+from apps.progression.catalog import Attribute
+from apps.progression.chests import ChestPurchase, open_chest
+from apps.progression.config import RULESET_V2
+from apps.progression.exceptions import InsufficientAttributePointsError, InsufficientGoldError
+from apps.progression.models import Character, ChestOpening, RewardGrant
 from apps.progression.services import allocate_attribute_points
 from apps.tasks.completion import CompletionRequest, complete_occurrence
 from apps.tasks.events import TaskCompletedEvent
@@ -70,8 +73,8 @@ def test_concurrent_allocations_cannot_spend_the_same_points(user):
     character.refresh_from_db()
     character.attributes.refresh_from_db()
     assert character.unspent_attribute_points == 0
-    assert character.attributes.strength == 7 + 3
-    assert character.attributes.vitality == 6
+    assert character.attributes.strength == 8 + 3
+    assert character.attributes.vitality == 7
 
 
 def test_concurrent_processing_of_one_completion_grants_once(user):
@@ -100,7 +103,7 @@ def test_concurrent_processing_of_one_completion_grants_once(user):
     assert RewardGrant.objects.count() == 1
     assert competitor.result == RewardGrant.objects.get()
     character.refresh_from_db()
-    assert character.total_xp == RULESET_V1.task_rewards_by_difficulty[3].character_xp
+    assert character.total_xp == RULESET_V2.task_rewards_by_difficulty[3].character_xp
 
 
 def test_concurrent_completion_requests_reward_once(user):
@@ -117,4 +120,23 @@ def test_concurrent_completion_requests_reward_once(user):
     assert competitor.error is None
     assert RewardGrant.objects.count() == 1
     character.refresh_from_db()
-    assert character.gold == RULESET_V1.task_rewards_by_difficulty[3].gold
+    assert character.gold == RULESET_V2.task_rewards_by_difficulty[3].gold
+
+
+def test_concurrent_chest_purchases_cannot_overspend(user):
+    character = make_character(user)
+    Character.objects.filter(pk=character.pk).update(gold=150)  # enough for one, not two
+    purchase = ChestPurchase(opening_id=uuid.uuid4(), chest_key="wooden_chest")
+    competitor = Competitor(
+        lambda: open_chest(user, ChestPurchase(opening_id=uuid.uuid4(), chest_key="wooden_chest"))
+    )
+
+    with transaction.atomic():
+        open_chest(user, purchase)
+        competitor.start_and_confirm_blocked()  # waits on the character lock
+    competitor.finish()
+
+    assert isinstance(competitor.error, InsufficientGoldError)
+    character.refresh_from_db()
+    assert character.gold == 50
+    assert ChestOpening.objects.count() == 1

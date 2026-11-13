@@ -9,6 +9,8 @@ export const colors = {
   danger: '#D14343',
   success: '#1F9D63',
   warning: '#C77C02',
+  warningSurface: '#FFF7E6',
+  warningBorder: '#F3D9A4',
   chip: '#ECEAFB',
 } as const;
 
@@ -21,6 +23,20 @@ export const typography = {
   heading: { fontSize: 17, fontWeight: '600' },
   body: { fontSize: 15 },
   caption: { fontSize: 13 },
+} as const;
+
+/**
+ * Fixed details of the placeholder portrait. Feature colors (skin, hair, eyes, outfit,
+ * class theme) come from the server catalog; these are the parts it does not describe.
+ */
+export const portraitColors = {
+  /** A choice the catalog gives no color for (e.g. an option newer than this app). */
+  fallback: '#9AA0AE',
+  /** Laid over the class color so the backdrop stays light behind the figure. */
+  backdropTint: '#FFFFFF',
+  glassesFrame: '#2B2B33',
+  earring: '#E2B33C',
+  scar: '#9C3B3B',
 } as const;
 
 /** Category colors offered in the picker; the API accepts any #RRGGBB. */

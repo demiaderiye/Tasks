@@ -6,7 +6,8 @@ from datetime import timedelta
 import pytest
 from django.urls import reverse
 
-from apps.progression.config import RULESET_V1, Attribute, Skill
+from apps.progression.catalog import Attribute, Skill
+from apps.progression.config import RULESET_V2
 from apps.progression.models import CategorySkill, Character, RewardGrant
 from apps.progression.serializers import AttributeAllocationSerializer, AttributeValuesSerializer
 from tests.conftest import TODAY
@@ -18,7 +19,7 @@ CREATE_URL = reverse("character-create")
 ME_URL = reverse("character-me")
 ALLOCATE_URL = reverse("character-allocate-attributes")
 REWARDS_URL = reverse("character-rewards")
-MEDIUM = RULESET_V1.task_rewards_by_difficulty[3]
+MEDIUM = RULESET_V2.task_rewards_by_difficulty[3]
 
 
 def complete_url(occurrence) -> str:
@@ -48,17 +49,20 @@ class TestCatalog:
     def test_lists_classes_attributes_and_skills(self, auth_client):
         body = auth_client.get(reverse("character-catalog")).json()
 
-        warrior = next(c for c in body["classes"] if c["key"] == "warrior")
-        assert warrior["starting_attributes"] == {
-            "strength": 7,
-            "intelligence": 3,
+        fighter = next(c for c in body["classes"] if c["key"] == "fighter")
+        assert fighter["starting_attributes"] == {
+            "strength": 8,
             "dexterity": 4,
-            "vitality": 6,
+            "vitality": 7,
+            "intelligence": 3,
+            "wisdom": 3,
+            "charisma": 5,
         }
-        assert warrior["focus"] == ["strength", "vitality"]
+        assert fighter["primary_attributes"] == ["strength", "vitality"]
+        assert fighter["starting_items"] == ["iron_sword", "wooden_shield"]
         assert {a["key"] for a in body["attributes"]} == {a.value for a in Attribute}
         assert {s["key"] for s in body["skills"]} == {s.value for s in Skill}
-        assert body["default_skill"] == RULESET_V1.default_skill
+        assert body["default_skill"] == RULESET_V2.default_skill
 
     def test_requires_authentication(self, api_client):
         assert api_client.get(reverse("character-catalog")).status_code == 401
@@ -72,7 +76,7 @@ class TestCreateCharacter:
         body = response.json()
         assert body["name"] == "Lyra"
         assert body["character_class"] == "mage"
-        assert body["attributes"]["intelligence"] == 8
+        assert (body["attributes"]["wisdom"], body["attributes"]["intelligence"]) == (8, 7)
         assert body["progress"] == {
             "level": 1,
             "total_xp": 0,
@@ -82,8 +86,9 @@ class TestCreateCharacter:
         }
         assert body["gold"] == 0
         assert body["unspent_attribute_points"] == 0
-        assert body["ruleset_version"] == RULESET_V1.version
-        assert len(body["skills"]) == len(Skill)
+        assert body["ruleset_version"] == RULESET_V2.version
+        assert len(body["skills"]) == 15
+        assert "retired_skills" not in body
         assert Character.objects.get().user == user
 
     def test_retry_with_same_client_id_returns_the_same_character(self, auth_client):
@@ -143,7 +148,7 @@ class TestMyCharacter:
 
     def test_sheet_reflects_rewards_and_skill_levels(self, user, auth_client, character):
         category = TaskCategoryFactory(user=user)
-        CategorySkill.objects.create(category=category, skill=Skill.KNOWLEDGE)
+        CategorySkill.objects.create(category=category, skill=Skill.HISTORY)
         task = make_task(user, difficulty=5, category=category, due_date=TODAY)
         auth_client.post(complete_url(occurrence_of(task)))
 
@@ -152,8 +157,8 @@ class TestMyCharacter:
         assert body["progress"]["level"] == 2
         assert body["progress"]["total_xp"] == 100
         assert body["gold"] == 50
-        assert body["unspent_attribute_points"] == RULESET_V1.attribute_points_per_level
-        knowledge = next(s for s in body["skills"] if s["skill"] == "knowledge")
+        assert body["unspent_attribute_points"] == RULESET_V2.attribute_points_per_level
+        knowledge = next(s for s in body["skills"] if s["skill"] == "history")
         # 50 skill XP reaches skill level 2 exactly (curve base 50).
         assert knowledge["progress"]["level"] == 2
 
@@ -166,7 +171,7 @@ class TestAllocateAttributes:
 
         assert response.status_code == 200
         body = response.json()
-        assert body["attributes"]["strength"] == 9
+        assert body["attributes"]["strength"] == 10
         assert body["attributes"]["dexterity"] == 7
         assert body["unspent_attribute_points"] == 0
 
@@ -180,7 +185,7 @@ class TestAllocateAttributes:
         assert error["code"] == "insufficient_attribute_points"
         assert error["details"] == {"requested": 3, "available": 2}
 
-    @pytest.mark.parametrize("payload", [{}, {"strength": 0}, {"strength": -1}, {"charisma": 3}])
+    @pytest.mark.parametrize("payload", [{}, {"strength": 0}, {"strength": -1}, {"luck": 3}])
     def test_invalid_allocations_are_rejected(self, auth_client, character, payload):
         give_points(character, 5)
 
@@ -193,12 +198,12 @@ class TestAllocateAttributes:
     def test_attribute_cap_is_enforced(self, auth_client, character):
         give_points(character, 200)
 
-        response = auth_client.post(ALLOCATE_URL, {"strength": RULESET_V1.max_attribute_value})
+        response = auth_client.post(ALLOCATE_URL, {"strength": RULESET_V2.max_attribute_value})
 
         assert response.status_code == 400
         assert response.json()["error"]["code"] == "attribute_limit_exceeded"
         character.attributes.refresh_from_db()
-        assert character.attributes.strength == 7
+        assert character.attributes.strength == 8
 
     def test_without_character(self, auth_client):
         response = auth_client.post(ALLOCATE_URL, {"strength": 1})
@@ -230,7 +235,7 @@ class TestCompletionResponses:
         rewards = body["rewards"]
         assert rewards["kind"] == "grant"
         assert (rewards["character_xp"], rewards["gold"]) == (MEDIUM.character_xp, MEDIUM.gold)
-        assert rewards["skill_xp"] == [{"skill": "discipline", "skill_xp": MEDIUM.skill_xp}]
+        assert rewards["skill_xp"] == [{"skill": "investigation", "skill_xp": MEDIUM.skill_xp}]
         assert rewards["leveled_up"] is False
 
     def test_retry_reports_the_same_reward(self, auth_client, character, occurrence):
@@ -355,25 +360,25 @@ class TestCategorySkills:
     def test_lists_every_category_with_its_skills(self, user, auth_client):
         mapped = TaskCategoryFactory(user=user)
         unmapped = TaskCategoryFactory(user=user)
-        CategorySkill.objects.create(category=mapped, skill=Skill.CREATIVITY)
+        CategorySkill.objects.create(category=mapped, skill=Skill.PERFORMANCE)
 
         body = auth_client.get(reverse("category-skills")).json()
 
         by_category = {row["category"]: row["skills"] for row in body}
-        assert by_category == {str(mapped.id): ["creativity"], str(unmapped.id): []}
+        assert by_category == {str(mapped.id): ["performance"], str(unmapped.id): []}
 
     def test_put_replaces_the_set(self, user, auth_client):
         category = TaskCategoryFactory(user=user)
-        CategorySkill.objects.create(category=category, skill=Skill.CREATIVITY)
+        CategorySkill.objects.create(category=category, skill=Skill.PERFORMANCE)
         url = reverse("category-skills-detail", args=[category.id])
 
-        response = auth_client.put(url, {"skills": ["knowledge", "productivity"]})
+        response = auth_client.put(url, {"skills": ["history", "persuasion"]})
 
         assert response.status_code == 200
-        assert response.json()["skills"] == ["knowledge", "productivity"]
+        assert response.json()["skills"] == ["history", "persuasion"]
         assert set(CategorySkill.objects.values_list("skill", flat=True)) == {
-            "knowledge",
-            "productivity",
+            "history",
+            "persuasion",
         }
 
     def test_unknown_skill_is_rejected(self, user, auth_client):
@@ -384,5 +389,5 @@ class TestCategorySkills:
     def test_other_users_category_is_not_found(self, other_user, auth_client):
         url = reverse("category-skills-detail", args=[TaskCategoryFactory(user=other_user).id])
 
-        assert auth_client.put(url, {"skills": ["knowledge"]}).status_code == 404
+        assert auth_client.put(url, {"skills": ["history"]}).status_code == 404
         assert not CategorySkill.objects.exists()

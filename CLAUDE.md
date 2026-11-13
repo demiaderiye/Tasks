@@ -20,8 +20,11 @@ One name per concept: `Task`, `TaskSchedule` (a schedule version), occurrence (a
 *virtual* scheduled instance with a stable occurrence key; never stored),
 `TaskCompletion`, `TaskCategory`, `LegacyTaskOccurrence` (frozen pre-refactor rows);
 `Character`, `CharacterAttributes`, `SkillProgress`, `RewardGrant` (one ledger entry,
-`kind` grant or reversal), `CategorySkill`. Keep distinct: *character XP* vs *skill XP*,
-*level* vs *highest level*, *attribute points* (spent on attributes) vs *gold*.
+`kind` grant, reversal or spend; `source_type` task completion, streak milestone or chest
+opening), `CategorySkill`, `InventoryItem`, `ChestOpening`, `StreakRecord`,
+`ReturnBonus`. Keep distinct: *character XP* vs *skill XP*, *level* vs *highest level*,
+*attribute points* (spent on attributes) vs *gold*, *base* vs *effective* attributes
+(base + equipment), *task streak* (scheduled instances) vs *daily streak* (perfect days).
 
 ### Where each layer lives
 - Backend apps `accounts`, `tasks`, `sync`, `core`: models; DRF serializers; thin
@@ -29,12 +32,16 @@ One name per concept: `Task`, `TaskSchedule` (a schedule version), occurrence (a
   Occurrences: pure `timeline.py` (reuses `recurrence.py`), read-side merge with
   completions in `occurrences.py`. Views never contain scheduling, completion or reward
   logic. Never persist future occurrences; never mutate a past schedule version.
-- `apps.progression`: pure rules in `leveling.py` / `rewards.py` (no ORM), reward
-  workflow in `ledger.py`, character workflows in `services.py`, reads and the derived
-  character sheet in `selectors.py`, event wiring in `receivers.py`.
+- `apps.progression`: content catalogs as code in `catalog.py` / `classes.py` /
+  `items.py`; pure rules in `leveling.py` / `rewards.py` / `stats.py` /
+  `streak_rules.py` (no ORM); reward workflow in `ledger.py`; character workflows in
+  `services.py`, plus `inventory.py`, `chests.py`, `streaks.py` and `return_bonus.py`;
+  reads and the derived character sheet in `selectors.py`; event wiring in
+  `receivers.py`; models in the `models/` package.
 - Mobile: task and occurrence screens read only local SQLite, and their writes go through
   `taskCommands.ts` plus the sync outbox (categories, profile and character actions are
-  online-only API calls; the character sheet has a read-only SQLite cache).
+  online-only API calls; the character sheet, catalog, inventory and streaks have
+  read-only SQLite caches via `storage/jsonCache.ts`).
   Server state uses TanStack Query; Zustand only for session and sync status.
 
 ### RPG boundary
@@ -43,8 +50,10 @@ One name per concept: `Task`, `TaskSchedule` (a schedule version), occurrence (a
   `apps.tasks.events` (`task_completed`, `task_completion_reopened`), keyed by
   `TaskCompletion.id`. Events are dispatched inside the completion transaction, so
   receivers may only do transactional DB work; see `docs/architecture.md` §6–7.
-- No inventory, equipment or combat tables, placeholders or abstractions before their
-  phase.
+- Chests are bought with earned gold only: no real money, premium currency or paid
+  randomized rewards; server rolls with disclosed odds (docs/architecture.md §8).
+- No combat, dungeon, quest or base-building tables, placeholders or abstractions before
+  their phase (extension points: docs/architecture.md §9).
 
 ### Infrastructure limits
 No Redis, Celery, microservices, Kubernetes or game engine.
@@ -54,6 +63,8 @@ No Redis, Celery, microservices, Kubernetes or game engine.
   and `backend/apps/progression/config.py`. `mobile/src/constants/tasks.ts` and
   `progression.ts` mirror the form-validation values; change both together.
 - Progression rulesets are versioned: never edit a published ruleset; add a version.
+- Colors: backend catalog colors are named in `backend/apps/progression/palette.py`;
+  mobile colors live in `mobile/src/constants/theme.ts`. No hex literals elsewhere.
 - `EXPO_PUBLIC_*` values are embedded in the app bundle, so never put secrets there.
   Tokens live in `expo-secure-store` only.
 

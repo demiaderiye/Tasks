@@ -13,7 +13,14 @@ from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 
 from apps.accounts.models import User
-from apps.progression.models import RewardGrant
+from apps.progression.models import (
+    CategorySkill,
+    Character,
+    InventoryItem,
+    RewardGrant,
+    RewardSkillXp,
+    SkillProgress,
+)
 from apps.tasks.models import LegacyTaskOccurrence, Task, TaskCompletion, TaskSchedule
 from apps.tasks.occurrences import occurrence_for_key, resolve_occurrence_key
 
@@ -28,8 +35,10 @@ def latest():
 
 
 def with_tasks_at(name):
-    """Every app at its latest migration except ``tasks``, pinned to ``name``."""
-    return [node for node in latest() if node[0] != "tasks"] + [("tasks", name)]
+    """Every app at its latest migration except ``tasks`` (pinned to ``name``) and
+    ``progression`` (pinned before Phase 3, which needs the newer tasks schema)."""
+    pinned = {"tasks": name, "progression": "0001_initial"}
+    return [node for node in latest() if node[0] not in pinned] + list(pinned.items())
 
 
 def migrate_to(targets):
@@ -198,3 +207,117 @@ def test_backfill_can_be_reversed_before_the_destructive_step(legacy_data):
 
     assert not apps.get_model("tasks", "TaskSchedule").objects.exists()
     assert apps.get_model("tasks", "TaskCompletion").objects.count() == 4
+
+
+@pytest.fixture
+def phase2_character():
+    """A Phase 2 character (warrior, 4 attributes, Phase 2 skills) at progression 0001."""
+    targets = [node for node in latest() if node[0] != "progression"] + [
+        ("progression", "0001_initial")
+    ]
+    apps = migrate_to(targets)
+    try:
+        yield _build_phase2_rows(apps)
+    finally:
+        migrate_to(latest())
+
+
+def _build_phase2_rows(apps):
+    user_model = apps.get_model("accounts", "User")
+    category_model = apps.get_model("tasks", "TaskCategory")
+    character_model = apps.get_model("progression", "Character")
+    attributes_model = apps.get_model("progression", "CharacterAttributes")
+    progress_model = apps.get_model("progression", "SkillProgress")
+    grant_model = apps.get_model("progression", "RewardGrant")
+    line_model = apps.get_model("progression", "RewardSkillXp")
+    category_skill_model = apps.get_model("progression", "CategorySkill")
+
+    task_model = apps.get_model("tasks", "Task")
+    schedule_model = apps.get_model("tasks", "TaskSchedule")
+    completion_model = apps.get_model("tasks", "TaskCompletion")
+
+    user = user_model.objects.create(email="phase2@example.com")
+    category = category_model.objects.create(user=user, name="Hobbies")
+    task = task_model.objects.create(user=user, title="Paint", category=category)
+    schedule = schedule_model.objects.create(
+        task=task, version=1, kind="one_time", timezone="UTC", effective_from=CREATED.date()
+    )
+    completion = completion_model.objects.create(
+        task=task,
+        schedule=schedule,
+        occurrence_key="undated:1",
+        completed_at=CREATED,
+        source="online",
+    )
+    character = character_model.objects.create(
+        user=user,
+        name="Aria",
+        character_class="warrior",
+        ruleset_version=1,
+        level=2,
+        highest_level=2,
+        total_xp=150,
+        gold=40,
+        unspent_attribute_points=3,
+    )
+    attributes_model.objects.create(
+        character=character, strength=9, intelligence=3, dexterity=4, vitality=6
+    )
+    progress_model.objects.create(character=character, skill="knowledge", total_xp=25)
+    progress_model.objects.create(character=character, skill="discipline", total_xp=50)
+    # Ledger history matching those balances.
+    grant = grant_model.objects.create(
+        character=character,
+        kind="grant",
+        source_type="task_completion",
+        task_completion=completion,
+        ruleset_version=1,
+        character_xp=150,
+        gold=40,
+        level_before=1,
+        level_after=2,
+        attribute_points_awarded=3,
+    )
+    line_model.objects.create(grant=grant, skill="knowledge", skill_xp=25)
+    line_model.objects.create(grant=grant, skill="discipline", skill_xp=50)
+    category_skill_model.objects.create(category=category, skill="creativity")
+    category_skill_model.objects.create(category=category, skill="productivity")
+    return {"character_id": character.pk, "grant_id": grant.pk, "category_id": category.pk}
+
+
+def test_phase3_migration_preserves_and_maps_phase2_progression(phase2_character):
+    migrate_to(latest())
+    character = Character.objects.select_related("attributes").get(
+        pk=phase2_character["character_id"]
+    )
+    # Identity and progression untouched; class mapped; ruleset moved to v2.
+    assert (character.character_class, character.ruleset_version) == ("fighter", 2)
+    assert (character.level, character.total_xp, character.gold) == (2, 150, 40)
+    assert character.unspent_attribute_points == 3
+    attributes = character.attributes
+    assert (attributes.strength, attributes.dexterity, attributes.vitality) == (9, 4, 6)
+    assert (attributes.intelligence, attributes.wisdom, attributes.charisma) == (3, 3, 5)
+    # Skills: clear equivalents renamed in progress AND ledger lines (0003); the retired
+    # ones and all their data removed (0006).
+    progress = dict(
+        SkillProgress.objects.filter(character=character).values_list("skill", "total_xp")
+    )
+    assert progress == {"history": 25}
+    lines = dict(
+        RewardSkillXp.objects.filter(grant_id=phase2_character["grant_id"]).values_list(
+            "skill", "skill_xp"
+        )
+    )
+    assert lines == progress  # balances still equal the ledger
+    mapped = set(
+        CategorySkill.objects.filter(category_id=phase2_character["category_id"]).values_list(
+            "skill", flat=True
+        )
+    )
+    assert mapped == {"performance"}  # mapping to a retired skill dropped
+    # Starting kit of the mapped class, equipped; default appearance.
+    kit = dict(
+        InventoryItem.objects.filter(character=character).values_list("item_key", "equipped_slot")
+    )
+    assert kit == {"iron_sword": "main_hand", "wooden_shield": "off_hand"}
+    assert character.appearance["hairstyle"] == "short"

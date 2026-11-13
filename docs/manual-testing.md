@@ -146,6 +146,28 @@ Each item below was checked on the Android emulator on 2026-11-12 unless marked
 - [ ] **Untested:** two devices allocating points at the same moment (covered by
       `tests/test_progression_concurrency.py`).
 
+### Phase 3 — classes, items, streaks, chests
+
+- [x] Create a hero: class details (role, primary attributes, proficient skills, starting
+  gear) and the appearance editor with live portrait preview.
+- [x] Hero tab: portrait, effective attributes with "(+N gear)", proficient skills, daily
+  streak card, links to Skills / Inventory / Chests / Appearance / Reward history.
+- [x] All skills: 15 skills grouped by attribute with values.
+- [x] Inventory: equip and unequip; a second item for an occupied slot replaces the first.
+- [x] Chests: "View odds" lists every item with its percentage; opening spends gold, shows
+  the rolled items, and disables chests you can no longer afford.
+- [ ] Chest reveal with Settings → Accessibility → "Remove animations" on: items appear
+  without animation.
+- [ ] Offline: inventory, streaks and the catalog still show (with their fetch time);
+  equip, chests and appearance are disabled.
+- [x] Today: daily streak card; completing the last task of the day raises it.
+- [ ] Task details: a recurring task shows its task streak; a one-off task shows none.
+- [ ] Reach a 3-instance task streak: "+15 gold" milestone in Reward history; reopening the
+  third completion reverses it.
+- [ ] Return bonus: with no completions for 7+ days, the next completion shows the
+  welcome-back banner and ×1.5 gold on the next 3 tasks (backend-tested only).
+- [x] Reward history labels chest purchases and milestones.
+
 ### Accessibility
 - [ ] **Untested:** turn on TalkBack and go through Today and a task form. Every control
       is read out by name, including the "busy" state while saving.

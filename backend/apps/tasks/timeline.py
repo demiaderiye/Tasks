@@ -23,6 +23,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
 from enum import StrEnum
+from typing import assert_never
 from uuid import UUID
 
 from apps.tasks.recurrence import RecurrencePattern
@@ -189,20 +190,34 @@ class TaskTimeline:
         return None
 
     def _dates_of(self, version: ScheduleVersion, first: date, last: date) -> list[date]:
-        if version.kind is ScheduleKind.ONE_TIME:
-            due = version.due_date
-            in_range = due is not None and first <= due <= last
-            not_superseded = due is not None and (
-                version.effective_until is None or due < version.effective_until
-            )
-            return [due] if due is not None and in_range and not_superseded else []
-        if version.pattern is None:
-            raise ValueError("A recurring schedule version needs a recurrence pattern.")
-        start = max(first, version.effective_from)
-        end = last
-        if version.effective_until is not None:
-            end = min(last, version.effective_until - timedelta(days=1))
-        return version.pattern.dates_between(start, end) if start <= end else []
+        match version.kind:
+            case ScheduleKind.ONE_TIME:
+                return _one_time_dates(version, first, last)
+            case ScheduleKind.RECURRING:
+                return _recurring_dates(version, first, last)
+            case _:
+                assert_never(version.kind)
+
+
+def _one_time_dates(version: ScheduleVersion, first: date, last: date) -> list[date]:
+    """The due date if it is in range and not yet superseded (an undated version has none)."""
+    due = version.due_date
+    if due is None or not first <= due <= last:
+        return []
+    superseded = version.effective_until is not None and due >= version.effective_until
+    return [] if superseded else [due]
+
+
+def _recurring_dates(version: ScheduleVersion, first: date, last: date) -> list[date]:
+    if version.pattern is None:
+        raise ValueError("A recurring schedule version needs a recurrence pattern.")
+    start = max(first, version.effective_from)
+    end = (
+        last
+        if version.effective_until is None
+        else min(last, version.effective_until - timedelta(days=1))
+    )
+    return version.pattern.dates_between(start, end) if start <= end else []
 
 
 def _one_time_segments(versions: Sequence[ScheduleVersion]) -> dict[int, int]:

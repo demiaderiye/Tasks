@@ -1,20 +1,26 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { randomUUID } from 'expo-crypto';
 import { useSQLiteContext } from 'expo-sqlite';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import { apiRequest } from '@/api/client';
 import { ApiError } from '@/api/errors';
 import type {
+  Appearance,
   AttributeValues,
   Catalog,
   CategorySkills,
   CharacterSheet,
+  ChestOpening,
+  ChestPurchaseResult,
+  InventoryItem,
   Paginated,
   RewardHistoryEntry,
+  StreakSummary,
   Uuid,
 } from '@/api/types';
 import { queryKeys } from '@/features/tasks/queryKeys';
+import { fetchWithOfflineCache, metaJsonCache, type CachedEntry } from '@/storage/jsonCache';
 
 import {
   loadCharacter,
@@ -36,12 +42,53 @@ export function useCharacter() {
   });
 }
 
-/** Classes, attributes and skills. Static per server release, so fetched once. */
+/**
+ * Classes, attributes, skills, appearance options, items and chests: everything the RPG
+ * screens render from. Cached offline so names and portraits still work without a network.
+ */
 export function useCatalog() {
+  const db = useSQLiteContext();
   return useQuery({
     queryKey: queryKeys.catalog(),
-    queryFn: () => apiRequest<Catalog>('/characters/catalog/'),
+    queryFn: async () =>
+      (
+        await fetchWithOfflineCache(metaJsonCache<CachedEntry<Catalog>>(db, 'catalog'), () =>
+          apiRequest<Catalog>('/characters/catalog/'),
+        )
+      ).data,
     staleTime: Infinity,
+  });
+}
+
+/** Owned items (read-only offline copy when disconnected). */
+export function useInventory() {
+  const db = useSQLiteContext();
+  return useQuery({
+    queryKey: queryKeys.inventory(),
+    queryFn: () =>
+      fetchWithOfflineCache(
+        metaJsonCache<CachedEntry<InventoryItem[]>>(db, 'inventory'),
+        async () =>
+          // An inventory is small; one large page keeps the client simple.
+          (await apiRequest<Paginated<InventoryItem>>('/characters/me/inventory/?page_size=200'))
+            .results,
+      ),
+  });
+}
+
+/**
+ * Daily and per-task streaks (read-only offline copy when disconnected). Pass
+ * `enabled = false` while there is no character: the endpoint answers 404 until then.
+ */
+export function useStreaks(enabled = true) {
+  const db = useSQLiteContext();
+  return useQuery({
+    queryKey: queryKeys.streaks(),
+    enabled,
+    queryFn: () =>
+      fetchWithOfflineCache(metaJsonCache<CachedEntry<StreakSummary>>(db, 'streaks'), () =>
+        apiRequest<StreakSummary>('/characters/me/streaks/'),
+      ),
   });
 }
 
@@ -63,6 +110,7 @@ function useStoreSheet() {
 export interface CharacterCreationInput {
   name: string;
   character_class: string;
+  appearance: Appearance;
 }
 
 /** Online-only. One client ID per form makes a retried request return the same hero. */
@@ -96,6 +144,88 @@ export function useAllocateAttributes() {
         await queryClient.invalidateQueries({ queryKey: queryKeys.character() });
       }
     },
+  });
+}
+
+/** Equip or unequip (online-only); the server returns the updated sheet. */
+export function useEquipment() {
+  const storeSheet = useStoreSheet();
+  const queryClient = useQueryClient();
+  const afterChange = async (sheet: CharacterSheet) => {
+    await storeSheet(sheet);
+    await queryClient.invalidateQueries({ queryKey: queryKeys.inventory() });
+  };
+  return {
+    equip: useMutation({
+      mutationFn: (itemId: Uuid) =>
+        apiRequest<CharacterSheet>(`/characters/me/inventory/${itemId}/equip/`, { method: 'POST' }),
+      onSuccess: afterChange,
+    }),
+    unequip: useMutation({
+      mutationFn: (itemId: Uuid) =>
+        apiRequest<CharacterSheet>(`/characters/me/inventory/${itemId}/unequip/`, {
+          method: 'POST',
+        }),
+      onSuccess: afterChange,
+    }),
+  };
+}
+
+/** Cosmetic only (online-only); progression is never touched. */
+export function useUpdateAppearance() {
+  const storeSheet = useStoreSheet();
+  return useMutation({
+    mutationFn: (appearance: Appearance) =>
+      apiRequest<CharacterSheet>('/characters/me/appearance/', {
+        method: 'PATCH',
+        body: { appearance },
+      }),
+    onSuccess: storeSheet,
+  });
+}
+
+interface ChestPurchaseRequest {
+  openingId: Uuid;
+  chest: string;
+}
+
+/**
+ * Buy and open a chest with earned gold (online-only; the server rolls the items).
+ * One opening ID per purchase is kept until the server confirms it, so retrying after a
+ * lost response returns the original result instead of buying a second chest.
+ */
+export function useOpenChest() {
+  const queryClient = useQueryClient();
+  const pendingIds = useRef(new Map<string, Uuid>());
+  const mutation = useMutation({
+    mutationFn: ({ openingId, chest }: ChestPurchaseRequest) =>
+      apiRequest<ChestPurchaseResult>('/characters/me/chests/', {
+        method: 'POST',
+        body: { opening_id: openingId, chest },
+      }),
+    onSuccess: async (_result, { chest }) => {
+      pendingIds.current.delete(chest);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.character() }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.inventory() }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.chestHistory() }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.rewardHistory() }),
+      ]);
+    },
+  });
+  const open = (chest: string) => {
+    const openingId = pendingIds.current.get(chest) ?? randomUUID();
+    pendingIds.current.set(chest, openingId);
+    mutation.mutate({ openingId, chest });
+  };
+  return { open, mutation };
+}
+
+/** Chest purchases, newest first. */
+export function useChestHistory() {
+  return useQuery({
+    queryKey: queryKeys.chestHistory(),
+    queryFn: () => apiRequest<Paginated<ChestOpening>>('/characters/me/chests/'),
   });
 }
 

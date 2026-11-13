@@ -48,12 +48,20 @@ TaskCategory 1─* CategorySkill              (skills a category trains)
 
 | Model | Key fields | Constraints / indexes |
 |---|---|---|
-| `Character` | `id` (UUID, client may supply), `user`, `name`, `character_class`, `is_active`, `ruleset_version`, `level`, `highest_level`, `total_xp`, `gold`, `unspent_attribute_points` | Partial unique `(user) WHERE is_active`; checks: XP ≥ 0, gold ≥ 0, `1 ≤ level ≤ highest_level`, class in catalog, non-empty name. |
-| `CharacterAttributes` | `character` (PK, 1:1), `strength`, `intelligence`, `dexterity`, `vitality` | Each ≥ 1. Base values only; derived combat stats are never stored. |
+| `Character` | `id` (UUID, client may supply), `user`, `name`, `character_class`, `is_active`, `ruleset_version`, `level`, `highest_level`, `total_xp`, `gold`, `unspent_attribute_points`, `appearance` (JSON feature → option), `appearance_version` | Partial unique `(user) WHERE is_active`; checks: XP ≥ 0, gold ≥ 0, `1 ≤ level ≤ highest_level`, class in catalog, non-empty name. |
+| `CharacterAttributes` | `character` (PK, 1:1), `strength`, `dexterity`, `vitality`, `intelligence`, `wisdom`, `charisma` | Each ≥ 1. Base values only; equipment bonuses, effective values and combat stats are derived on read. |
 | `SkillProgress` | `character`, `skill`, `total_xp` | Unique `(character, skill)`; XP ≥ 0; skill in catalog. Level derived from XP. Rows created on first reward. |
-| `RewardGrant` | `character`, `kind` (`grant`/`reversal`), `source_type`, `task_completion?`, `reverses?` (1:1 self), `ruleset_version`, `character_xp`, `gold` (signed), `level_before`, `level_after`, `attribute_points_awarded`, `created_at` | Partial unique `(task_completion, kind)`; task source ⇒ completion set; grant ⇒ amounts ≥ 0 and no `reverses`; reversal ⇒ amounts ≤ 0, `reverses` set, no points. Index `(character, -created_at)`. FKs to completions use `RESTRICT`. |
+| `RewardGrant` | `character`, `kind` (`grant`/`reversal`/`spend`), `source_type` (`task_completion`/`streak_milestone`/`chest_opening`), `source_key`, `task_completion?`, `chest_opening?` (1:1), `reverses?` (1:1 self), `ruleset_version`, `character_xp`, `gold` (signed), `bonus_gold`, `return_bonus?`, `level_before`, `level_after`, `attribute_points_awarded`, `created_at` | Partial unique `(task_completion, source_type, source_key, kind)`; task source ⇒ completion set; milestone ⇒ completion + key; chest source ⇒ `spend` with an opening; bonus gold ⇒ bonus set; grant ⇒ amounts ≥ 0; reversal ⇒ amounts ≤ 0 and `reverses` set; spend ⇒ gold < 0, no XP. Index `(character, -created_at)`. FKs to completions use `RESTRICT`. |
 | `RewardSkillXp` | `grant`, `skill`, `skill_xp` (signed) | Unique `(grant, skill)`. |
-| `CategorySkill` | `category`, `skill` | Unique `(category, skill)`; cascades with the category. |
+| `CategorySkill` | `category`, `skill` | Unique `(category, skill)`; cascades with the category. Only active skills can be newly mapped (validated by the serializer). |
+| `InventoryItem` | `id`, `character`, `item_key`, `quantity`, `stackable` (copied from the item), `equipped_slot` (`""` = not equipped), `source` (`starting_kit`/`chest`) | Quantity ≥ 1; non-stackable ⇒ quantity 1; stacks never equipped; partial unique one stack per `(character, item_key)`; partial unique one item per `(character, equipped_slot)`. |
+| `ChestOpening` | `id` (client `opening_id`), `character`, `chest_key`, `chest_version`, `gold_cost`, `created_at` | Chest key in catalog. The spend ledger entry points at it 1:1. Index `(character, -created_at)`. |
+| `ChestOpeningItem` | `opening`, `item_key`, `quantity` | Audit of what was rolled; quantity ≥ 1. |
+| `StreakRecord` | `character`, `kind` (`task`/`daily`), `task?`, `longest`, `longest_reached_on` | Unique `(character, kind, task)` with NULLs not distinct; task set ⇔ kind `task`. Current streaks are derived, never stored. |
+| `ReturnBonus` | `character`, `triggered_by` (1:1 completion, `RESTRICT`), `granted_at`, `expires_at`, multiplier numerator/denominator, `completions_total`, `completions_used`, `max_bonus_gold`, `bonus_gold_awarded` | Uses ≤ total; awarded ≤ cap; expires after granted. |
+
+`tasks.Task` gained `archived_at` (set when archived, cleared on restore) so daily streaks
+know which days an archived task still counted for.
 
 ## Decisions
 
@@ -78,6 +86,13 @@ TaskCategory 1─* CategorySkill              (skills a category trains)
 - **Ledger-backed balances:** `Character.total_xp`/`gold` and `SkillProgress.total_xp`
   are stored for cheap reads but always equal the sum of the character's `RewardGrant`
   entries; tests assert this after every grant/reversal sequence.
+- **Catalog keys, not catalog tables:** items, chests, classes, skills and appearance
+  options are versioned code (`catalog.py`, `items.py`, `classes.py`); rows store keys and
+  DB check constraints keep them valid. Chest openings store the chest version and cost
+  they were bought at.
+- **Phase 3 migration (progression 0002–0005, tasks 0006):** schema, data and constraints
+  in separate steps; every Phase 2 row is kept. See docs/architecture.md §8 for the class,
+  attribute and skill mapping.
 - **Stored vs derived levels:** `Character.level` is stored (always the ruleset level for
   `total_xp`); skill levels and all XP-within-level figures are derived on read.
 
@@ -87,6 +102,6 @@ Mirrors the API shapes: `categories`, `tasks` (recurrence as JSON), `occurrences
 keyed by occurrence key (`completed_at` set + `completion_id` NULL = completed offline,
 not yet synced), `outbox`
 (queued operations, `in_flight` flag), `meta` (sync cursor, cached profile, read-only
-character sheet). Schema
+copies of the character sheet, catalog, inventory and streaks with their fetch time). Schema
 migrations use `PRAGMA user_version` (`mobile/src/storage/database.ts`). `tasks.updated_at`
 always holds the server's version stamp — the base for conflict detection.

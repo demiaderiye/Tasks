@@ -108,7 +108,8 @@ def set_task_archived(task: Task, *, archived: bool) -> Task:
     if task.is_active != archived:
         return task  # Already in the requested state; archiving is idempotent.
     task.is_active = not archived
-    task.save(update_fields=["is_active", "updated_at"])
+    task.archived_at = timezone.now() if archived else None
+    task.save(update_fields=["is_active", "archived_at", "updated_at"])
     return task
 
 

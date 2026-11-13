@@ -36,8 +36,8 @@ export function SyncStatusBanner() {
 
 const styles = StyleSheet.create({
   container: {
-    backgroundColor: '#FFF7E6',
-    borderColor: '#F3D9A4',
+    backgroundColor: colors.warningSurface,
+    borderColor: colors.warningBorder,
     borderWidth: 1,
     borderRadius: radius.md,
     padding: spacing.md,

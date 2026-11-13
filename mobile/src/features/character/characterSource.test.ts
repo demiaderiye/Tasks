@@ -5,7 +5,7 @@ import type { CharacterSheet } from '@/api/types';
 
 import { loadCharacter, type CachedCharacter, type CharacterCache } from './characterSource';
 
-const SHEET = { id: 'c1', name: 'Aria', character_class: 'warrior' } as CharacterSheet;
+const SHEET = { id: 'c1', name: 'Aria', character_class: 'fighter' } as CharacterSheet;
 const NOW = new Date('2026-11-12T15:00:00Z');
 
 function memoryCache(initial: CachedCharacter | null = null) {

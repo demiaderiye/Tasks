@@ -1,14 +1,16 @@
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import type { Catalog } from '@/api/types';
+import type { Appearance, Catalog, CharacterClassDefinition } from '@/api/types';
 import { Button } from '@/components/Button';
 import { TextField } from '@/components/TextField';
 import { CHARACTER_NAME_MAX_LENGTH } from '@/constants/progression';
 import { colors, radius, spacing, typography } from '@/constants/theme';
 
+import { defaultAppearance } from '../appearance';
 import type { CharacterCreationInput } from '../hooks';
 import { validateCharacterName } from '../progression';
+import { AppearanceEditor } from './AppearanceEditor';
 import { AttributeList } from './AttributeList';
 
 interface CharacterCreationFormProps {
@@ -28,13 +30,16 @@ export function CharacterCreationForm({
   const [name, setName] = useState('');
   const [classKey, setClassKey] = useState<string | null>(null);
   const [submitted, setSubmitted] = useState(false);
+  const [appearance, setAppearance] = useState<Appearance>(() =>
+    defaultAppearance(catalog.appearance),
+  );
   const selected = catalog.classes.find((definition) => definition.key === classKey);
   const nameError = submitted ? validateCharacterName(name) : undefined;
 
   const submit = () => {
     setSubmitted(true);
     if (validateCharacterName(name) !== undefined || !selected) return;
-    onSubmit({ name: name.trim(), character_class: selected.key });
+    onSubmit({ name: name.trim(), character_class: selected.key, appearance });
   };
 
   return (
@@ -75,8 +80,16 @@ export function CharacterCreationForm({
 
       {selected ? (
         <>
+          <ClassDetails definition={selected} catalog={catalog} />
           <Text style={styles.label}>Starting attributes</Text>
           <AttributeList values={selected.starting_attributes} definitions={catalog.attributes} />
+          <Text style={styles.label}>Appearance</Text>
+          <AppearanceEditor
+            catalog={catalog}
+            classKey={selected.key}
+            value={appearance}
+            onChange={setAppearance}
+          />
         </>
       ) : null}
 
@@ -86,7 +99,35 @@ export function CharacterCreationForm({
   );
 }
 
+function ClassDetails({
+  definition,
+  catalog,
+}: {
+  definition: CharacterClassDefinition;
+  catalog: Catalog;
+}) {
+  const nameOf = (entries: readonly { key: string; name: string }[], key: string) =>
+    entries.find((entry) => entry.key === key)?.name ?? key;
+  const rows: [string, string][] = [
+    ['Role', definition.combat_role],
+    ['Primary', definition.primary_attributes.map((a) => nameOf(catalog.attributes, a)).join(', ')],
+    ['Proficient', definition.proficient_skills.map((k) => nameOf(catalog.skills, k)).join(', ')],
+    ['Starting gear', definition.starting_items.map((k) => nameOf(catalog.items, k)).join(', ')],
+  ];
+  return (
+    <View style={styles.details}>
+      {rows.map(([label, value]) => (
+        <Text key={label} style={styles.muted}>
+          <Text style={styles.label}>{label}: </Text>
+          {value}
+        </Text>
+      ))}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
+  details: { gap: spacing.xs },
   container: { gap: spacing.md },
   title: { ...typography.title, color: colors.text },
   label: { color: colors.text, fontWeight: '600' },

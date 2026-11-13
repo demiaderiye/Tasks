@@ -10,7 +10,7 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { ApiError, NetworkError } from '@/api/errors';
 import type { CharacterSheet, IsoDateTime } from '@/api/types';
-import { deleteMeta, getMeta, setMeta } from '@/storage/database';
+import { metaJsonCache, type JsonCache } from '@/storage/jsonCache';
 
 export type CharacterState =
   | { status: 'none' }
@@ -21,23 +21,12 @@ export interface CachedCharacter {
   fetchedAt: IsoDateTime;
 }
 
-export interface CharacterCache {
-  read(): Promise<CachedCharacter | null>;
-  write(entry: CachedCharacter): Promise<void>;
-  clear(): Promise<void>;
-}
+export type CharacterCache = JsonCache<CachedCharacter>;
 
 const CHARACTER_KEY = 'character';
 
 export function sqliteCharacterCache(db: SQLiteDatabase): CharacterCache {
-  return {
-    read: async () => {
-      const raw = await getMeta(db, CHARACTER_KEY);
-      return raw ? (JSON.parse(raw) as CachedCharacter) : null;
-    },
-    write: (entry) => setMeta(db, CHARACTER_KEY, JSON.stringify(entry)),
-    clear: () => deleteMeta(db, CHARACTER_KEY),
-  };
+  return metaJsonCache<CachedCharacter>(db, CHARACTER_KEY);
 }
 
 export interface CharacterSourceDeps {

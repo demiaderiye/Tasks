@@ -8,6 +8,9 @@ import { Screen } from '@/components/Screen';
 import { DIFFICULTY_LABELS, PRIORITY_LABELS } from '@/constants/tasks';
 import { colors, radius, spacing, typography } from '@/constants/theme';
 import { useCategories } from '@/features/categories/hooks';
+import { StreakCard } from '@/features/character/components/StreakCard';
+import { useCharacter, useStreaks } from '@/features/character/hooks';
+import { describeTaskStreak } from '@/features/character/progression';
 import { OccurrenceCard } from '@/features/tasks/components/OccurrenceCard';
 import { describeSchedule } from '@/features/tasks/format';
 import {
@@ -32,6 +35,9 @@ export default function TaskDetailScreen() {
   const categories = useCategories().data ?? [];
   const toggle = useToggleOccurrence();
   const { update } = useTaskActions();
+  const hasCharacter = useCharacter().data?.status === 'ready';
+  // Streaks exist for recurring tasks only; one-off tasks have no entry.
+  const streak = useStreaks(hasCharacter).data?.data.tasks.find((entry) => entry.task_id === id);
 
   if (isLoading) return <LoadingState />;
   if (!task) return <EmptyState title="Task not found" message="It may have been removed." />;
@@ -69,6 +75,10 @@ export default function TaskDetailScreen() {
         <Detail label="Category" value={category?.name ?? 'None'} />
         {!task.is_active ? <Detail label="Status" value="Archived" /> : null}
       </View>
+
+      {streak ? (
+        <StreakCard title="Task streak" status={streak} describe={describeTaskStreak} />
+      ) : null}
 
       {task.is_active && actionable.length > 0 ? (
         <>

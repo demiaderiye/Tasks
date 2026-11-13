@@ -8,7 +8,8 @@ from django.db import IntegrityError, transaction
 from django.db.models import Sum
 
 from apps.progression import ledger
-from apps.progression.config import RULESET_V1, Skill
+from apps.progression.catalog import Skill
+from apps.progression.config import RULESET_V2
 from apps.progression.exceptions import RewardAlreadySpentError
 from apps.progression.models import (
     CategorySkill,
@@ -27,7 +28,7 @@ from tests.factories import TaskCategoryFactory, daily, make_character, make_tas
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("frozen_time")]
 
-MEDIUM = RULESET_V1.task_rewards_by_difficulty[3]
+MEDIUM = RULESET_V2.task_rewards_by_difficulty[3]
 
 
 @pytest.fixture
@@ -53,7 +54,7 @@ def assert_balances_match_ledger(character):
     )
     assert character.total_xp == (totals["xp"] or 0)
     assert character.gold == (totals["gold"] or 0)
-    assert character.level == RULESET_V1.character_curve.level_for(character.total_xp)
+    assert character.level == RULESET_V2.character_curve.level_for(character.total_xp)
     for progress in SkillProgress.objects.filter(character=character):
         lines = RewardSkillXp.objects.filter(grant__character=character, skill=progress.skill)
         assert progress.total_xp == lines.aggregate(total=Sum("skill_xp"))["total"]
@@ -67,10 +68,10 @@ class TestGrant:
         assert grant.kind == RewardKind.GRANT
         assert grant.source_type == RewardSource.TASK_COMPLETION
         assert grant.task_completion_id == result.completion.id
-        assert grant.ruleset_version == RULESET_V1.version
+        assert grant.ruleset_version == RULESET_V2.version
         assert (grant.character_xp, grant.gold) == (MEDIUM.character_xp, MEDIUM.gold)
         assert {line.skill: line.skill_xp for line in grant.skill_xp.all()} == {
-            RULESET_V1.default_skill: MEDIUM.skill_xp
+            RULESET_V2.default_skill: MEDIUM.skill_xp
         }
         assert_balances_match_ledger(character)
 
@@ -122,14 +123,14 @@ class TestGrant:
 
     def test_category_skills_receive_the_split_skill_xp(self, user, character):
         category = TaskCategoryFactory(user=user)
-        CategorySkill.objects.create(category=category, skill=Skill.KNOWLEDGE)
-        CategorySkill.objects.create(category=category, skill=Skill.CREATIVITY)
+        CategorySkill.objects.create(category=category, skill=Skill.HISTORY)
+        CategorySkill.objects.create(category=category, skill=Skill.PERFORMANCE)
         task = make_task(user, difficulty=3, category=category, due_date=TODAY)
 
         complete(user, occurrence_of(task))
 
         lines = {line.skill: line.skill_xp for line in RewardSkillXp.objects.all()}
-        assert lines == {Skill.KNOWLEDGE: 13, Skill.CREATIVITY: 12}
+        assert lines == {Skill.HISTORY: 13, Skill.PERFORMANCE: 12}  # history first in catalog
         assert_balances_match_ledger(character)
 
     def test_reaching_a_level_awards_attribute_points(self, user, character):
@@ -140,9 +141,9 @@ class TestGrant:
         character.refresh_from_db()
         grant = RewardGrant.objects.get()
         assert (grant.level_before, grant.level_after) == (1, 2)
-        assert grant.attribute_points_awarded == RULESET_V1.attribute_points_per_level
+        assert grant.attribute_points_awarded == RULESET_V2.attribute_points_per_level
         assert character.level == character.highest_level == 2
-        assert character.unspent_attribute_points == RULESET_V1.attribute_points_per_level
+        assert character.unspent_attribute_points == RULESET_V2.attribute_points_per_level
 
     def test_failure_while_granting_rolls_back_the_completion(self, user, character, occurrence):
         with (
@@ -169,7 +170,7 @@ class TestReversal:
         assert reversal.task_completion_id == grant.task_completion_id
         assert (reversal.character_xp, reversal.gold) == (-grant.character_xp, -grant.gold)
         assert {line.skill: line.skill_xp for line in reversal.skill_xp.all()} == {
-            RULESET_V1.default_skill: -MEDIUM.skill_xp
+            RULESET_V2.default_skill: -MEDIUM.skill_xp
         }
         character.refresh_from_db()
         assert (character.total_xp, character.gold) == (0, 0)
@@ -219,7 +220,7 @@ class TestReversal:
         character.refresh_from_db()
         assert character.level == 1
         assert character.highest_level == 2
-        assert character.unspent_attribute_points == RULESET_V1.attribute_points_per_level
+        assert character.unspent_attribute_points == RULESET_V2.attribute_points_per_level
         reversal = RewardGrant.objects.get(kind=RewardKind.REVERSAL)
         assert (reversal.level_before, reversal.level_after) == (2, 1)
         assert reversal.attribute_points_awarded == 0
@@ -234,7 +235,7 @@ class TestReversal:
 
         character.refresh_from_db()
         assert character.level == 2
-        assert character.unspent_attribute_points == RULESET_V1.attribute_points_per_level
+        assert character.unspent_attribute_points == RULESET_V2.attribute_points_per_level
 
     def test_spent_gold_blocks_reopening_and_keeps_the_completion(
         self, user, character, occurrence
@@ -263,7 +264,7 @@ class TestLedgerConstraints:
                 kind=RewardKind.GRANT,
                 source_type=RewardSource.TASK_COMPLETION,
                 task_completion=grant.task_completion,
-                ruleset_version=1,
+                ruleset_version=RULESET_V2.version,
                 character_xp=1,
                 gold=1,
                 level_before=1,
@@ -286,7 +287,7 @@ class TestLedgerConstraints:
                 kind=RewardKind.GRANT,
                 source_type=RewardSource.TASK_COMPLETION,
                 task_completion=completion,
-                ruleset_version=1,
+                ruleset_version=RULESET_V2.version,
                 character_xp=-5,
                 gold=0,
                 level_before=1,

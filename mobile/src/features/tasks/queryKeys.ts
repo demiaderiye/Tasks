@@ -23,4 +23,7 @@ export const queryKeys = {
   catalog: () => ['remote', 'character-catalog'] as const,
   rewardHistory: () => ['remote', 'reward-history'] as const,
   categorySkills: () => ['remote', 'category-skills'] as const,
+  inventory: () => ['inventory'] as const,
+  streaks: () => ['streaks'] as const,
+  chestHistory: () => ['remote', 'chest-history'] as const,
 };

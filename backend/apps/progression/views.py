@@ -8,33 +8,42 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.accounts.request_user import authenticated_user
-from apps.progression.config import (
-    ATTRIBUTES,
-    CHARACTER_CLASSES,
-    CURRENT_RULESET_VERSION,
-    SKILLS,
-    get_ruleset,
-)
-from apps.progression.models import Character, RewardGrant
+from apps.progression.catalog import APPEARANCE_FEATURES, APPEARANCE_VERSION, ATTRIBUTES, SKILLS
+from apps.progression.chests import ChestPurchase, open_chest
+from apps.progression.classes import CHARACTER_CLASSES
+from apps.progression.config import CURRENT_RULESET_VERSION, get_ruleset
+from apps.progression.inventory import equip_item, unequip_item
+from apps.progression.items import CHESTS, ITEMS, RARITIES, SLOTS
+from apps.progression.models import Character, ChestOpening, InventoryItem, RewardGrant
 from apps.progression.selectors import (
     active_character,
     category_skill_mappings,
     character_sheet,
+    chest_history,
+    owned_inventory,
     reward_history,
 )
 from apps.progression.serializers import (
+    AppearanceUpdateSerializer,
     AttributeAllocationSerializer,
     CatalogSerializer,
     CategorySkillsSerializer,
     CharacterCreateSerializer,
     CharacterSheetSerializer,
+    ChestOpeningSerializer,
+    ChestPurchaseResultSerializer,
+    ChestPurchaseSerializer,
+    InventoryItemSerializer,
     RewardHistorySerializer,
+    StreakSummarySerializer,
 )
 from apps.progression.services import (
     allocate_attribute_points,
     create_character,
     set_category_skills,
+    update_appearance,
 )
+from apps.progression.streaks import streak_summary
 from apps.tasks.selectors import owned_categories
 
 
@@ -43,16 +52,30 @@ def _sheet_response(character: Character, status_code: int = status.HTTP_200_OK)
 
 
 class CatalogView(APIView):
-    """Classes, attributes and skills available when creating and developing a character."""
+    """Everything the client renders the RPG with: classes, attributes, skills,
+    appearance options, items, chests (with odds), streak milestones and bonus rules."""
 
     @extend_schema(responses=CatalogSerializer)
     def get(self, request: Request) -> Response:
-        # The serializers read the config dataclasses directly.
+        ruleset = get_ruleset(CURRENT_RULESET_VERSION)
+        # The serializers read the catalog and ruleset dataclasses directly.
         body = {
             "classes": list(CHARACTER_CLASSES.values()),
             "attributes": ATTRIBUTES,
             "skills": SKILLS,
-            "default_skill": get_ruleset(CURRENT_RULESET_VERSION).default_skill,
+            "default_skill": ruleset.default_skill,
+            "proficiency_bonus": ruleset.proficiency_bonus,
+            "appearance_version": APPEARANCE_VERSION,
+            "appearance": APPEARANCE_FEATURES,
+            "rarities": RARITIES,
+            "slots": SLOTS,
+            "items": ITEMS,
+            "chests": CHESTS,
+            "streak_milestones": {
+                "task": ruleset.task_streak_milestones,
+                "daily": ruleset.daily_streak_milestones,
+            },
+            "return_bonus": ruleset.return_bonus,
         }
         return Response(CatalogSerializer(body).data)
 
@@ -78,6 +101,16 @@ class MyCharacterView(APIView):
         return _sheet_response(active_character(authenticated_user(request)))
 
 
+class AppearanceView(APIView):
+    @extend_schema(request=AppearanceUpdateSerializer, responses=CharacterSheetSerializer)
+    def patch(self, request: Request) -> Response:
+        payload = AppearanceUpdateSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        user = authenticated_user(request)
+        update_appearance(user, payload.validated_data["appearance"])
+        return _sheet_response(active_character(user))
+
+
 class AllocateAttributesView(APIView):
     @extend_schema(request=AttributeAllocationSerializer, responses=CharacterSheetSerializer)
     def post(self, request: Request) -> Response:
@@ -88,8 +121,71 @@ class AllocateAttributesView(APIView):
         return _sheet_response(active_character(user))
 
 
+class InventoryView(generics.ListAPIView[InventoryItem]):
+    """Owned items, equipped first. Definitions come from the catalog by item_key."""
+
+    serializer_class = InventoryItemSerializer
+    queryset = InventoryItem.objects.none()  # schema introspection only
+
+    def get_queryset(self) -> QuerySet[InventoryItem]:
+        return owned_inventory(active_character(authenticated_user(self.request)))
+
+
+class EquipView(APIView):
+    @extend_schema(request=None, responses=CharacterSheetSerializer)
+    def post(self, request: Request, item_id: UUID) -> Response:
+        user = authenticated_user(request)
+        equip_item(user, item_id)
+        return _sheet_response(active_character(user))
+
+
+class UnequipView(APIView):
+    @extend_schema(request=None, responses=CharacterSheetSerializer)
+    def post(self, request: Request, item_id: UUID) -> Response:
+        user = authenticated_user(request)
+        unequip_item(user, item_id)
+        return _sheet_response(active_character(user))
+
+
+class ChestOpeningsView(generics.ListAPIView[ChestOpening]):
+    """GET: chest history. POST: buy and open a chest with earned gold."""
+
+    serializer_class = ChestOpeningSerializer
+    queryset = ChestOpening.objects.none()  # schema introspection only
+
+    def get_queryset(self) -> QuerySet[ChestOpening]:
+        return chest_history(active_character(authenticated_user(self.request)))
+
+    @extend_schema(
+        request=ChestPurchaseSerializer,
+        responses={201: ChestPurchaseResultSerializer, 200: ChestPurchaseResultSerializer},
+    )
+    def post(self, request: Request) -> Response:
+        payload = ChestPurchaseSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        user = authenticated_user(request)
+        result = open_chest(
+            user,
+            ChestPurchase(
+                opening_id=payload.validated_data["opening_id"],
+                chest_key=payload.validated_data["chest"],
+            ),
+        )
+        body = {"opening": result.opening, "gold": active_character(user).gold}
+        code = status.HTTP_201_CREATED if result.created else status.HTTP_200_OK
+        return Response(ChestPurchaseResultSerializer(body).data, code)
+
+
+class StreaksView(APIView):
+    @extend_schema(responses=StreakSummarySerializer)
+    def get(self, request: Request) -> Response:
+        character = active_character(authenticated_user(request))
+        daily, tasks = streak_summary(character, get_ruleset(character.ruleset_version))
+        return Response(StreakSummarySerializer({"daily": daily, "tasks": tasks}).data)
+
+
 class RewardHistoryView(generics.ListAPIView[RewardGrant]):
-    """The character's reward ledger, newest first (grants and reversals)."""
+    """The character's ledger, newest first (grants, reversals, milestones, spending)."""
 
     serializer_class = RewardHistorySerializer
     queryset = RewardGrant.objects.none()  # schema introspection only

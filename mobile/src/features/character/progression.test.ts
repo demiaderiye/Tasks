@@ -7,14 +7,19 @@ import {
   adjustAllocation,
   allocatedPoints,
   confirmedRewardsHeading,
+  describeDailyStreak,
   describeLevelProgress,
+  describeNextMilestone,
   describeReward,
+  describeTaskStreak,
   levelProgressRatio,
+  rewardSourceLabel,
   summarizeConfirmedRewards,
   toAllocationRequest,
   validateCharacterName,
   type AllocationLimits,
 } from './progression';
+import { FIGHTER_ATTRIBUTES, GRANT } from './testFixtures';
 
 function progress(overrides: Partial<LevelProgress>): LevelProgress {
   return {
@@ -47,31 +52,31 @@ describe('level progress display', () => {
 });
 
 describe('describeReward', () => {
-  const names = new Map([['knowledge', 'Knowledge']]);
+  const names = new Map([['history', 'History']]);
 
   it('lists XP, gold and named skill XP', () => {
     const parts = describeReward(
-      { character_xp: 50, gold: 20, skill_xp: [{ skill: 'knowledge', skill_xp: 25 }] },
+      { character_xp: 50, gold: 20, skill_xp: [{ skill: 'history', skill_xp: 25 }] },
       names,
     );
 
-    expect(parts).toEqual(['+50 XP', '+20 gold', '+25 Knowledge XP']);
+    expect(parts).toEqual(['+50 XP', '+20 gold', '+25 History XP']);
   });
 
   it('shows reversals as negative amounts and falls back to the skill key', () => {
     const parts = describeReward(
-      { character_xp: -50, gold: -20, skill_xp: [{ skill: 'creativity', skill_xp: -25 }] },
+      { character_xp: -50, gold: -20, skill_xp: [{ skill: 'performance', skill_xp: -25 }] },
       names,
     );
 
-    expect(parts).toEqual(['-50 XP', '-20 gold', '-25 creativity XP']);
+    expect(parts).toEqual(['-50 XP', '-20 gold', '-25 performance XP']);
   });
 });
 
 describe('attribute allocation preview', () => {
   const limits: AllocationLimits = {
     availablePoints: 2,
-    current: { strength: 99, intelligence: 3, dexterity: 4, vitality: 6 },
+    current: { ...FIGHTER_ATTRIBUTES, strength: 99 },
     maxAttributeValue: 100,
   };
 
@@ -102,29 +107,18 @@ describe('attribute allocation preview', () => {
 });
 
 describe('summarizeConfirmedRewards', () => {
-  const grant: RewardSummary = {
-    id: 'g1',
-    kind: 'grant',
-    character_xp: 50,
-    gold: 20,
-    skill_xp: [{ skill: 'discipline', skill_xp: 25 }],
-    level_before: 1,
-    level_after: 1,
-    leveled_up: false,
-    attribute_points_awarded: 0,
-    created_at: '2026-11-12T15:00:00Z',
-  };
+  const grant: RewardSummary = { ...GRANT, skill_xp: [{ skill: 'investigation', skill_xp: 25 }] };
 
   it('adds up a batch of synced completions per skill', () => {
-    const second = { ...grant, id: 'g2', skill_xp: [{ skill: 'knowledge', skill_xp: 10 }] };
+    const second = { ...grant, id: 'g2', skill_xp: [{ skill: 'history', skill_xp: 10 }] };
 
     const summary = summarizeConfirmedRewards([grant, second]);
 
     expect(summary.character_xp).toBe(100);
     expect(summary.gold).toBe(40);
     expect(summary.skill_xp).toEqual([
-      { skill: 'discipline', skill_xp: 25 },
-      { skill: 'knowledge', skill_xp: 10 },
+      { skill: 'investigation', skill_xp: 25 },
+      { skill: 'history', skill_xp: 10 },
     ]);
     expect(summary.levelUp).toBeNull();
   });
@@ -153,12 +147,12 @@ describe('summarizeConfirmedRewards', () => {
       character_xp: -50,
       gold: -20,
     };
-    const reversed = { ...reversal, skill_xp: [{ skill: 'discipline', skill_xp: -25 }] };
+    const reversed = { ...reversal, skill_xp: [{ skill: 'investigation', skill_xp: -25 }] };
 
     const summary = summarizeConfirmedRewards([grant, reversed]);
 
     expect([summary.character_xp, summary.gold]).toEqual([0, 0]);
-    expect(summary.skill_xp).toEqual([{ skill: 'discipline', skill_xp: 0 }]);
+    expect(summary.skill_xp).toEqual([{ skill: 'investigation', skill_xp: 0 }]);
   });
 });
 
@@ -187,5 +181,61 @@ describe('validateCharacterName', () => {
     ['1234', 'one letter'],
   ])('rejects %p', (name, message) => {
     expect(validateCharacterName(name)).toContain(message);
+  });
+});
+
+describe('streak descriptions', () => {
+  const status = { current: 2, longest: 4, next_milestone: { length: 7, gold: 40 } };
+
+  it('counts perfect days and scheduled instances', () => {
+    expect(describeDailyStreak({ ...status, current: 1 })).toBe('1 perfect day');
+    expect(describeDailyStreak(status)).toBe('2 perfect days');
+    expect(describeTaskStreak(status)).toBe('2 in a row');
+  });
+
+  it('shows the distance to the next milestone, or nothing once all are reached', () => {
+    expect(describeNextMilestone(status)).toBe('+40 gold in 5 more');
+    expect(describeNextMilestone({ ...status, next_milestone: null })).toBeNull();
+  });
+});
+
+describe('describeReward without amounts', () => {
+  it('leaves out zero XP and gold, e.g. for a chest purchase', () => {
+    expect(describeReward({ character_xp: 0, gold: -100, skill_xp: [] }, new Map())).toEqual([
+      '-100 gold',
+    ]);
+  });
+});
+
+describe('rewardSourceLabel', () => {
+  const chests = new Map([['iron', 'Iron chest']]);
+  const base = { kind: 'grant' as const, task_title: 'Read', chest_key: null, source_key: '' };
+
+  it('names tasks, daily and task milestones, and chest purchases', () => {
+    expect(rewardSourceLabel({ ...base, source_type: 'task_completion' }, chests)).toBe('Read');
+    expect(
+      rewardSourceLabel(
+        { ...base, source_type: 'streak_milestone', source_key: 'daily:2026-11-10:3' },
+        chests,
+      ),
+    ).toBe('Daily streak milestone');
+    expect(
+      rewardSourceLabel(
+        { ...base, source_type: 'streak_milestone', source_key: 'task:t1:2026-11-10:3' },
+        chests,
+      ),
+    ).toBe('Task streak milestone · Read');
+    expect(
+      rewardSourceLabel(
+        { ...base, kind: 'grant', source_type: 'chest_opening', chest_key: 'iron' },
+        chests,
+      ),
+    ).toBe('Opened Iron chest');
+  });
+
+  it('names reversals like their grant (the row says they were reversed)', () => {
+    expect(
+      rewardSourceLabel({ ...base, kind: 'reversal', source_type: 'task_completion' }, chests),
+    ).toBe('Read');
   });
 });

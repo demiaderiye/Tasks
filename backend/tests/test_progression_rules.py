@@ -1,16 +1,44 @@
-"""Pure progression rules: level curve, XP changes, reward pricing, ruleset integrity."""
+"""Pure progression rules: level curve, XP changes, reward pricing, catalogs, stats,
+streak counting and chest rolls (no database)."""
 
+import random
+from collections import Counter
+from datetime import date, timedelta
 from fractions import Fraction
 
 import pytest
 
 from apps.progression import config
-from apps.progression.config import CHARACTER_CLASSES, RULESET_V1, Attribute, Skill
+from apps.progression.catalog import (
+    APPEARANCE_FEATURES,
+    SKILL_DEFINITIONS,
+    SKILLS,
+    Attribute,
+    Skill,
+)
+from apps.progression.chests import roll_chest
+from apps.progression.classes import CHARACTER_CLASSES
+from apps.progression.config import RULESET_V2, StreakMilestone
+from apps.progression.items import CHEST_DEFINITIONS, CHESTS, ITEM_DEFINITIONS, ITEMS
 from apps.progression.leveling import CharacterXpState, LevelCurve, apply_xp_change
-from apps.progression.rewards import calculate_task_reward
+from apps.progression.models import RewardSource
+from apps.progression.rewards import bonus_gold, calculate_task_reward, suggested_skills
+from apps.progression.stats import (
+    effective_attributes,
+    effective_skill_value,
+    equipment_modifiers,
+)
+from apps.progression.streak_rules import (
+    DayOutcome,
+    InstanceOutcome,
+    current_daily_streak,
+    current_task_streak,
+    next_milestone,
+    reached_milestones,
+)
 from apps.tasks import config as task_config
 
-CURVE = RULESET_V1.character_curve
+CURVE = RULESET_V2.character_curve
 
 
 class TestLevelCurve:
@@ -82,7 +110,7 @@ class TestApplyXpChange:
     def apply(self, total_xp, highest_level, delta):
         return apply_xp_change(
             CURVE,
-            RULESET_V1.attribute_points_per_level,
+            RULESET_V2.attribute_points_per_level,
             CharacterXpState(total_xp, highest_level),
             delta,
         )
@@ -99,7 +127,7 @@ class TestApplyXpChange:
 
         assert change.level_after == 4
         assert change.highest_level == 4
-        assert change.attribute_points_awarded == 3 * RULESET_V1.attribute_points_per_level
+        assert change.attribute_points_awarded == 3 * RULESET_V2.attribute_points_per_level
 
     def test_reversal_lowers_level_but_keeps_highest_level(self):
         change = self.apply(150, 2, -100)
@@ -126,42 +154,283 @@ class TestTaskReward:
         [(1, 10, 5), (2, 25, 10), (3, 50, 20), (4, 75, 35), (5, 100, 50)],
     )
     def test_difficulty_table(self, difficulty, xp, gold):
-        reward = calculate_task_reward(RULESET_V1, difficulty, [Skill.KNOWLEDGE])
+        reward = calculate_task_reward(RULESET_V2, difficulty, [Skill.HISTORY])
 
         assert (reward.character_xp, reward.gold) == (xp, gold)
 
     def test_unmapped_task_trains_the_default_skill(self):
-        reward = calculate_task_reward(RULESET_V1, 3, [])
+        reward = calculate_task_reward(RULESET_V2, 3, [])
 
-        assert dict(reward.skill_xp) == {RULESET_V1.default_skill: 25}
+        assert dict(reward.skill_xp) == {RULESET_V2.default_skill: 25}
 
     def test_skill_xp_is_split_without_losing_remainder(self):
-        reward = calculate_task_reward(RULESET_V1, 3, [Skill.PRODUCTIVITY, Skill.KNOWLEDGE])
+        reward = calculate_task_reward(RULESET_V2, 3, [Skill.SURVIVAL, Skill.HISTORY])
 
         # 25 split two ways; the extra point goes to the skill listed first in the catalog.
-        assert dict(reward.skill_xp) == {Skill.KNOWLEDGE: 13, Skill.PRODUCTIVITY: 12}
+        assert dict(reward.skill_xp) == {Skill.HISTORY: 13, Skill.SURVIVAL: 12}
 
     def test_unknown_difficulty_is_rejected(self):
         with pytest.raises(ValueError, match="difficulty 9"):
-            calculate_task_reward(RULESET_V1, 9, [])
+            calculate_task_reward(RULESET_V2, 9, [])
 
 
 class TestRulesetIntegrity:
     def test_every_task_difficulty_has_rates(self):
         difficulties = range(task_config.TASK_DIFFICULTY_MIN, task_config.TASK_DIFFICULTY_MAX + 1)
 
-        assert set(RULESET_V1.task_rewards_by_difficulty) == set(difficulties)
+        for ruleset in config.RULESETS.values():
+            assert set(ruleset.task_rewards_by_difficulty) == set(difficulties)
 
     def test_registry_is_keyed_by_each_rulesets_own_version(self):
         assert all(version == ruleset.version for version, ruleset in config.RULESETS.items())
-        assert config.get_ruleset(config.CURRENT_RULESET_VERSION) is RULESET_V1
+        assert config.get_ruleset(config.CURRENT_RULESET_VERSION) is RULESET_V2
 
     def test_unknown_version_fails_loudly(self):
         with pytest.raises(LookupError, match="version 999"):
             config.get_ruleset(999)
 
+    def test_default_skill_is_in_the_catalog(self):
+        assert RULESET_V2.default_skill in SKILL_DEFINITIONS
+
+
+class TestCatalog:
+    # The exact governing attributes the design specifies.
+    EXPECTED_SKILLS = {
+        "acrobatics": "strength",
+        "animal_handling": "intelligence",
+        "arcana": "wisdom",
+        "deception": "charisma",
+        "history": "intelligence",
+        "insight": "wisdom",
+        "intimidation": "charisma",
+        "investigation": "intelligence",
+        "medicine": "wisdom",
+        "perception": "intelligence",
+        "performance": "dexterity",
+        "persuasion": "charisma",
+        "sleight_of_hand": "dexterity",
+        "stealth": "dexterity",
+        "survival": "intelligence",
+    }
+
+    def test_six_attributes(self):
+        assert {a.value for a in Attribute} == {
+            "strength",
+            "dexterity",
+            "vitality",
+            "intelligence",
+            "wisdom",
+            "charisma",
+        }
+
+    def test_fifteen_skills_with_their_governing_attribute(self):
+        assert {s.key.value: s.attribute.value for s in SKILLS} == self.EXPECTED_SKILLS
+        assert len(SKILLS) == len(Skill) == 15
+
+    @pytest.mark.parametrize(
+        ("key", "primary"),
+        [
+            ("fighter", ("strength", "vitality")),
+            ("ranger", ("strength", "dexterity")),
+            ("rogue", ("dexterity", "intelligence")),
+            ("mage", ("wisdom", "intelligence")),
+            ("summoner", ("wisdom", "charisma")),
+            ("monk", ("dexterity", "vitality")),
+        ],
+    )
+    def test_classes_have_their_primary_attributes_as_top_values(self, key, primary):
+        definition = next(c for c in CHARACTER_CLASSES.values() if c.key == key)
+
+        assert tuple(a.value for a in definition.primary_attributes) == primary
+        top_two = sorted(definition.starting_attributes.values(), reverse=True)[:2]
+        assert sorted(definition.starting_attributes[a] for a in definition.primary_attributes) == (
+            sorted(top_two)
+        )
+
     def test_classes_start_balanced_and_within_limits(self):
         for definition in CHARACTER_CLASSES.values():
             assert set(definition.starting_attributes) == set(Attribute)
-            assert sum(definition.starting_attributes.values()) == 20
-            assert max(definition.starting_attributes.values()) <= RULESET_V1.max_attribute_value
+            assert sum(definition.starting_attributes.values()) == 30
+            assert max(definition.starting_attributes.values()) <= RULESET_V2.max_attribute_value
+            assert all(s in SKILL_DEFINITIONS for s in definition.proficient_skills)
+
+    def test_starting_items_exist_fit_distinct_slots_and_match_preferred_weapons(self):
+        for definition in CHARACTER_CLASSES.values():
+            items = [ITEM_DEFINITIONS[key] for key in definition.starting_items]
+            slots = [item.slot for item in items]
+            assert None not in slots
+            assert len(slots) == len(set(slots))
+            weapons = [item.weapon_category for item in items if item.weapon_category]
+            assert all(w in definition.preferred_weapons for w in weapons)
+
+    def test_items_are_consistent(self):
+        assert len({item.key for item in ITEMS}) == len(ITEMS)
+        for item in ITEMS:
+            assert not (item.stackable and item.slot is not None)
+            assert item.max_stack >= 1
+            assert (item.weapon_category is None) or item.slot is not None
+
+    def test_chests_reference_real_items_with_positive_weights(self):
+        for chest in CHESTS:
+            assert chest.gold_cost > 0
+            assert chest.rolls >= 1
+            assert all(reward.item in ITEM_DEFINITIONS for reward in chest.rewards)
+            assert all(reward.weight > 0 for reward in chest.rewards)
+
+    def test_appearance_defaults_are_options(self):
+        for feature in APPEARANCE_FEATURES:
+            assert feature.default in {option.key for option in feature.options}
+
+    def test_every_reward_source_is_known(self):
+        assert {source.value for source in RewardSource} == {
+            "task_completion",
+            "streak_milestone",
+            "chest_opening",
+        }
+
+
+class TestSkillSuggestions:
+    @pytest.mark.parametrize(
+        ("name", "expected"),
+        [
+            ("Fitness", [Skill.ACROBATICS]),
+            ("Morning workout", [Skill.ACROBATICS]),
+            ("Studying", [Skill.HISTORY]),
+            ("Reading list", [Skill.PERCEPTION]),
+            ("House chores", [Skill.SURVIVAL]),
+            ("Taxes", []),
+        ],
+    )
+    def test_keywords_map_categories_to_skills(self, name, expected):
+        assert suggested_skills(name) == expected
+
+    def test_unmapped_tasks_train_the_default_skill(self):
+        reward = calculate_task_reward(RULESET_V2, 3, [])
+
+        assert dict(reward.skill_xp) == {RULESET_V2.default_skill: 25}
+
+
+class TestBonusGold:
+    def test_multiplier_floors_and_respects_the_cap(self):
+        assert bonus_gold(20, Fraction(3, 2), remaining_cap=75) == 10
+        assert bonus_gold(25, Fraction(3, 2), remaining_cap=75) == 12  # floor(37.5) - 25
+        assert bonus_gold(50, Fraction(3, 2), remaining_cap=5) == 5
+        assert bonus_gold(50, Fraction(3, 2), remaining_cap=0) == 0
+
+
+class TestStats:
+    BASE = {
+        Attribute.STRENGTH: 8,
+        Attribute.DEXTERITY: 4,
+        Attribute.VITALITY: 7,
+        Attribute.INTELLIGENCE: 3,
+        Attribute.WISDOM: 3,
+        Attribute.CHARISMA: 5,
+    }
+
+    def test_equipment_adds_to_base_without_changing_it(self):
+        base = dict(self.BASE)
+        bonuses = equipment_modifiers(["iron_sword", "wooden_shield", "lucky_charm"])
+
+        effective = effective_attributes(base, bonuses)
+
+        assert effective[Attribute.STRENGTH] == 10
+        assert effective[Attribute.VITALITY] == 9
+        assert effective[Attribute.CHARISMA] == 6
+        assert base == self.BASE  # base untouched
+
+    def test_effective_skill_value_combines_attribute_level_and_proficiency(self):
+        assert effective_skill_value(RULESET_V2, 10, 3, proficient=True) == 5 + 3 + 2
+        assert effective_skill_value(RULESET_V2, 11, 1, proficient=False) == 5 + 1
+
+
+DAY = date(2026, 11, 12)  # Thursday
+
+
+def outcome(days_ago: int, completed: bool) -> InstanceOutcome:
+    return InstanceOutcome(DAY - timedelta(days=days_ago), completed)
+
+
+class TestTaskStreak:
+    def test_counts_consecutive_completed_instances(self):
+        run = current_task_streak([outcome(2, True), outcome(1, True), outcome(0, True)], DAY)
+
+        assert (run.length, run.start) == (3, DAY - timedelta(days=2))
+
+    def test_open_instance_today_neither_counts_nor_breaks(self):
+        run = current_task_streak([outcome(1, True), outcome(0, False)], DAY)
+
+        assert run.length == 1
+
+    def test_missed_instance_breaks_the_streak(self):
+        run = current_task_streak([outcome(3, True), outcome(2, False), outcome(1, True)], DAY)
+
+        assert run.length == 1
+
+    def test_counts_instances_not_calendar_days(self):
+        # Mon/Wed/Fri: Tuesday and Thursday are not instances, so nothing is missed.
+        monday, wednesday = date(2026, 11, 9), date(2026, 11, 11)
+        run = current_task_streak(
+            [InstanceOutcome(monday, True), InstanceOutcome(wednesday, True)], DAY
+        )
+
+        assert run.length == 2
+
+    def test_future_instances_are_ignored(self):
+        run = current_task_streak([outcome(0, True), outcome(-1, False)], DAY)
+
+        assert run.length == 1
+
+
+class TestDailyStreak:
+    def test_perfect_days_count_and_empty_days_are_neutral(self):
+        days = [
+            DayOutcome(DAY - timedelta(days=3), 2, 2),
+            DayOutcome(DAY - timedelta(days=2), 0, 0),  # nothing scheduled
+            DayOutcome(DAY - timedelta(days=1), 1, 1),
+            DayOutcome(DAY, 3, 1),  # today still open
+        ]
+
+        run = current_daily_streak(days, DAY)
+
+        assert (run.length, run.start) == (2, DAY - timedelta(days=3))
+
+    def test_an_imperfect_past_day_breaks_it(self):
+        days = [
+            DayOutcome(DAY - timedelta(days=2), 2, 2),
+            DayOutcome(DAY - timedelta(days=1), 2, 1),
+        ]
+
+        assert current_daily_streak(days, DAY).length == 0
+
+    def test_today_counts_once_perfect(self):
+        days = [DayOutcome(DAY - timedelta(days=1), 1, 1), DayOutcome(DAY, 2, 2)]
+
+        assert current_daily_streak(days, DAY).length == 2
+
+
+class TestMilestones:
+    MILESTONES = (StreakMilestone(3, 15), StreakMilestone(7, 40))
+
+    def test_reached_and_next(self):
+        assert reached_milestones(8, self.MILESTONES) == list(self.MILESTONES)
+        assert next_milestone(3, self.MILESTONES) == StreakMilestone(7, 40)
+        assert next_milestone(7, self.MILESTONES) is None
+
+
+class TestChestRolls:
+    def test_rolls_follow_the_published_weights(self):
+        chest = CHEST_DEFINITIONS["wooden_chest"]
+        # Seeded so the test is deterministic; production rolls use secrets.SystemRandom.
+        rng = random.Random(42)  # noqa: S311
+
+        counts = Counter(item for _ in range(5000) for item in roll_chest(chest, rng))
+
+        for reward in chest.rewards:
+            expected = 5000 * reward.weight / chest.total_weight
+            assert abs(counts[reward.item] - expected) < 5 * expected**0.5 + 5
+
+    def test_one_roll_per_configured_draw(self):
+        chest = CHEST_DEFINITIONS["golden_chest"]
+
+        assert len(roll_chest(chest, random.Random(1))) == chest.rolls  # noqa: S311 (seeded test)

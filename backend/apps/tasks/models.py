@@ -44,7 +44,7 @@ class TaskCategory(TimestampedModel):
     name = models.CharField(max_length=50)
     color = models.CharField(
         max_length=7,
-        default="#6B7280",
+        default=config.DEFAULT_CATEGORY_COLOR,
         validators=[RegexValidator(HEX_COLOR_REGEX, "Use a hex color like #22C55E.")],
     )
 
@@ -96,6 +96,9 @@ class Task(TimestampedModel):
     # null = remind once. Delivery is scheduled on the device (see config).
     reminder_repeat_interval_minutes = models.PositiveSmallIntegerField(null=True, blank=True)
     is_active = models.BooleanField(default=True)
+    # When the task was (last) archived. Lets day-based rules (daily streaks) keep
+    # counting a task that was archived only after the day it was due.
+    archived_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         ordering = ("-created_at",)

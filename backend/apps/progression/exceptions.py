@@ -27,10 +27,26 @@ class AttributeLimitExceededError(DomainError):
 
 
 class RewardAlreadySpentError(DomainConflictError):
-    """Reopening would claw back gold the character no longer has.
+    """Reopening would claw back gold the character no longer has (spent on chests).
 
-    Unreachable while nothing spends gold (Phase 2); it keeps balances non-negative and
-    stops complete → spend → reopen → complete from minting gold once spending exists.
+    Keeps balances non-negative and stops complete → spend → reopen → complete from
+    minting gold: the completion simply stays done.
     """
 
     default_code = "reward_already_spent"
+
+
+class InvalidAppearanceError(DomainError):
+    default_code = "invalid_appearance"
+
+
+class ItemNotEquippableError(DomainError):
+    default_code = "item_not_equippable"
+
+
+class UnknownChestError(DomainError):
+    default_code = "unknown_chest"
+
+
+class InsufficientGoldError(DomainConflictError):
+    default_code = "insufficient_gold"

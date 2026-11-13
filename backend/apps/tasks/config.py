@@ -15,6 +15,9 @@ OCCURRENCE_WINDOW_DAYS = 30
 # is overdue. Bounds read-time expansion; an older pending recurring instance is history.
 OVERDUE_LOOKBACK_DAYS = 90
 
+# Color of a category created without one (clients normally send their own pick).
+DEFAULT_CATEGORY_COLOR = "#6B7280"
+
 TASK_DIFFICULTY_MIN = 1
 TASK_DIFFICULTY_MAX = 5
 TASK_DIFFICULTY_DEFAULT = 2

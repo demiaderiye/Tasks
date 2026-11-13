@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from typing import Any
 
 from django.db.models import QuerySet
@@ -44,6 +45,27 @@ class CategorySerializer(serializers.ModelSerializer[TaskCategory]):
         return name
 
 
+@dataclass(frozen=True)
+class _FrequencyField:
+    frequency: Frequency
+    missing: str
+    not_applicable: str
+
+
+_FREQUENCY_FIELDS: dict[str, _FrequencyField] = {
+    "weekdays": _FrequencyField(
+        Frequency.WEEKLY,
+        missing="Choose at least one weekday for weekly recurrence.",
+        not_applicable="Weekdays only apply to weekly recurrence.",
+    ),
+    "month_day": _FrequencyField(
+        Frequency.MONTHLY,
+        missing="Choose a day of the month for monthly recurrence.",
+        not_applicable="Day of month only applies to monthly recurrence.",
+    ),
+}
+
+
 class RecurrenceSerializer(serializers.Serializer[TaskSchedule]):
     frequency = serializers.ChoiceField(choices=[f.value for f in Frequency])
     interval = serializers.IntegerField(
@@ -62,17 +84,15 @@ class RecurrenceSerializer(serializers.Serializer[TaskSchedule]):
     def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
         frequency = Frequency(attrs["frequency"])
         weekdays = sorted(set(attrs.get("weekdays") or []))
-        month_day = attrs.get("month_day")
+        given = {"weekdays": bool(weekdays), "month_day": attrs.get("month_day") is not None}
         errors: dict[str, str] = {}
 
-        if frequency is Frequency.WEEKLY and not weekdays:
-            errors["weekdays"] = "Choose at least one weekday for weekly recurrence."
-        if frequency is not Frequency.WEEKLY and weekdays:
-            errors["weekdays"] = "Weekdays only apply to weekly recurrence."
-        if frequency is Frequency.MONTHLY and month_day is None:
-            errors["month_day"] = "Choose a day of the month for monthly recurrence."
-        if frequency is not Frequency.MONTHLY and month_day is not None:
-            errors["month_day"] = "Day of month only applies to monthly recurrence."
+        # Each frequency-specific field is required by its frequency and refused by others.
+        for field_name, rule in _FREQUENCY_FIELDS.items():
+            if frequency is rule.frequency and not given[field_name]:
+                errors[field_name] = rule.missing
+            if frequency is not rule.frequency and given[field_name]:
+                errors[field_name] = rule.not_applicable
         end_date = attrs.get("end_date")
         if end_date is not None and end_date < attrs["start_date"]:
             errors["end_date"] = "End date must be on or after the start date."

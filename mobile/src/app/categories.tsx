@@ -99,7 +99,7 @@ export default function CategoriesScreen() {
         </View>
         {catalog ? (
           <ChoiceChips
-            label={`Trains skills (none selected: ${defaultSkill})`}
+            label={`Trains skills (none selected: guessed from the name, else ${defaultSkill})`}
             options={catalog.skills.map((skill) => ({ value: skill.key, label: skill.name }))}
             isSelected={(skill) => draft.skills.includes(skill)}
             onPress={(skill) =>
@@ -132,7 +132,7 @@ export default function CategoriesScreen() {
                 Trains:{' '}
                 {(skillsByCategory.get(category.id) ?? [])
                   .map((skill) => skillNames.get(skill) ?? skill)
-                  .join(', ') || `${defaultSkill} (default)`}
+                  .join(', ') || `guessed from the name, else ${defaultSkill}`}
               </Text>
             ) : null}
           </View>

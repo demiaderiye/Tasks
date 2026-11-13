@@ -4,7 +4,7 @@ from datetime import date
 import factory
 
 from apps.accounts.models import User, UserSettings
-from apps.progression.config import CharacterClass
+from apps.progression.classes import CharacterClass
 from apps.progression.models import Character
 from apps.progression.services import CharacterCreation, create_character
 from apps.tasks.models import Task, TaskCategory, TaskPriority
@@ -70,7 +70,7 @@ def weekly(start: date, weekdays: tuple[int, ...], **overrides: object) -> Recur
 
 
 def make_character(
-    user: User, character_class: CharacterClass = CharacterClass.WARRIOR, name: str = "Aria"
+    user: User, character_class: CharacterClass = CharacterClass.FIGHTER, name: str = "Aria"
 ) -> Character:
     """Create a character through the real service (attributes from the class)."""
     return create_character(user, CharacterCreation(name, character_class)).character

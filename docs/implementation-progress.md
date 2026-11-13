@@ -2,6 +2,88 @@
 
 Resume here. Keep this file short: what exists, how it was verified, what is next.
 
+## Phase 2 legacy removal and code-rules pass (2026-11-13)
+
+- **Legacy removed:** retired skills `discipline`/`productivity` (catalog, API
+  `retired_skills`/`retired`, mobile UI) and their data (migrations 0006 data, 0007
+  constraints: `SkillProgress` rows and `RewardSkillXp` lines deleted together, so
+  balances still equal the ledger); `RULESET_V1` and the ruleset's v1-only optional
+  fields (and the `is None` branches they forced); `RENAMED_SKILLS`, `LEGACY_CLASS_MAP`
+  (the migrations keep frozen copies). docs/architecture.md §8 records the decision.
+- **Colors:** backend catalog colors named in `progression/palette.py`; default category
+  color in `tasks/config.py`; mobile `theme.ts` gained `warningSurface`/`warningBorder`
+  and `portraitColors` (no hex literals left in components).
+- **Rules pass:**
+  - One shared character lock (`Character.objects.locked_active` /
+    `require_locked_active`) replaces four copies in ledger, services, inventory and
+    chests.
+  - `streak_rules` uses one run walker with a `Standing` enum + `match`/`assert_never`
+    instead of two nested-if loops.
+  - `create_character`'s replay/conflict logic is defined once.
+  - `timeline._dates_of` dispatches by schedule kind with `match`.
+  - Recurrence validation uses a frequency → field table.
+  - The catalog view no longer builds the return-bonus shape (its serializer reads the
+    rules).
+  - Mobile: `adjustAllocation` and the one-time date move have no else-if chain.
+- Verified:
+  - Backend: **387 tests pass** (two tests of removed legacy dropped). ruff, format and
+    mypy strict are clean, OpenAPI validates, and no migrations are missing.
+  - Mobile: **119 tests pass**, with tsc, ESLint and Prettier clean.
+  - Dev DB migrated after a pg_dump backup. The Mage's XP is 300 and gold 40, both equal
+    to the ledger; only Investigation skill XP is left.
+  - On the emulator, the Skills screen lists all 15 skills with no retired section.
+
+## Phase 3 status — RPG systems (2026-11-13)
+
+Design and policies: docs/architecture.md §8 (Phase 4 extension points §9).
+
+| # | Increment | Status | Verification |
+|---|---|---|---|
+| 1 | Catalogs as typed code (`catalog.py`, `classes.py`, `items.py`); 6 attributes, 15 skills, 6 classes; ruleset v2 | Done | `test_progression_rules.py` |
+| 2 | Models package; appearance, inventory, chests, streak records, return bonus; ledger gains spend/sources/keys/bonus gold | Done | `test_phase3_character.py`, ledger constraint tests |
+| 3 | Migrations 0002 schema → 0003 data → 0004 constraints → 0005 starting kits; tasks 0006 `archived_at` | Done | `test_migrations.py` (Phase 2 character upgraded); dev DB migrated |
+| 4 | Effective attributes and skill values; equip/unequip with slot swap | Done | `test_phase3_character.py` |
+| 5 | Task and daily streaks over virtual occurrences; once-only milestones; reversal on reopen | Done | `test_streaks.py` |
+| 6 | Return bonus (gold only, capped, cooldown, server time) | Done | `test_phase3_character.py` |
+| 7 | Chests: earned gold, secure RNG, disclosed odds, idempotent `opening_id`, audit rows | Done | `test_phase3_character.py`, `test_progression_concurrency.py` (chest race) |
+| 8 | Mobile: catalog/inventory/streak offline caches, portrait + appearance editor, skills, inventory, chests (reveal, reduced motion), streak + bonus on Today/Hero/task details, reward-source labels | Done | Jest (component + pure helpers); Android emulator |
+| 9 | Verification + docs | Done | See below |
+
+Backend: **389 tests pass**, ruff/format/mypy strict clean, OpenAPI validates with zero
+warnings, no missing migrations. Mobile: **119 tests pass**, tsc/ESLint (0 warnings)/
+Prettier clean, expo-doctor 20/20.
+
+Dev DB migration (pg_dump backup taken first): the Phase 2 Mage kept 250 XP / 120 gold
+(equal to ledger sums), got wisdom 8 / charisma 4, kept its Discipline XP as a retired
+skill (removed later, see above), received
+an equipped Apprentice Staff.
+
+Android emulator run (debug build, local `runserver`):
+- Today showed the daily streak (1 → 2 perfect days after completing the last task).
+- The grant trained Investigation (the v2 default skill).
+- Hero showed the portrait, "+2 gear" Wisdom and proficient skills at value 8.
+- The Wooden chest showed odds summing to 100%. Opening it cost 140 → 40 gold, revealed
+  a Padded Tunic, and then disabled the button.
+- Equipping the tunic showed Vitality +1 gear.
+- The appearance editor (ponytail, glasses, leather jerkin) saved.
+- Reward history labels "Opened Wooden Chest · Spent".
+
+Phase 3 gaps (not verified):
+- A physical device and TalkBack on the new screens.
+- The chest reveal with "Remove animations" on (the logic follows
+  `AccessibilityInfo.isReduceMotionEnabled`).
+- A real 7-day inactivity return on a device (backend tests only).
+- Streak milestones observed in the app (backend tests only).
+- An old app build against the new server (Phase 2 clients would miss the new sheet
+  fields).
+- CI has not run.
+- The portrait is a layered placeholder, not art.
+
+Startup observation: once, right after relaunch with an expired access token, the Today
+screen showed a generic "Something went wrong" sync notice. The server log shows only
+401s and successful retries. It did not recur on manual sync, and the cause is not
+identified.
+
 ## Virtual occurrences and versioned schedules (2026-11-13)
 
 Refactor: recurring tasks no longer store a row per future occurrence, and tasks can
@@ -197,6 +279,8 @@ stale "busy" description after loading ended.
 1. Exercise the remaining device gaps (Phase 1 and Phase 2) using the **Untested** items
    in docs/manual-testing.md.
 2. Push to GitHub and confirm both CI workflows pass.
-3. Phase 3 design: gold spending, inventory and equipment. Decide the reopen-after-spend
-   policy for real, and compute derived combat stats from attributes plus equipment.
-4. Reminders via Expo Notifications using `UserSettings.daily_reminder_time`.
+3. Investigate the one-off startup sync notice (token-refresh race suspected; see Phase 3
+   status).
+4. Phase 4 per docs/architecture.md §9, after a design review (quests/dungeons, combat
+   stats from effective attributes, base building).
+5. Reminders via Expo Notifications using `UserSettings.daily_reminder_time`.

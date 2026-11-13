@@ -4,14 +4,33 @@ import { RefreshControl } from 'react-native';
 import { userFacingMessage } from '@/api/errors';
 import { ErrorMessage, LoadingState } from '@/components/StatusViews';
 import { Screen } from '@/components/Screen';
+import {
+  CharacterDashboard,
+  type CharacterLink,
+} from '@/features/character/components/CharacterDashboard';
 import { CharacterCreationForm } from '@/features/character/components/CharacterCreationForm';
-import { CharacterDashboard } from '@/features/character/components/CharacterDashboard';
-import { useCatalog, useCharacter, useCreateCharacter } from '@/features/character/hooks';
+import {
+  useCatalog,
+  useCharacter,
+  useCreateCharacter,
+  useStreaks,
+} from '@/features/character/hooks';
+
+const LINK_ROUTES = {
+  allocate: '/character/allocate',
+  rewards: '/character/rewards',
+  skills: '/character/skills',
+  inventory: '/character/inventory',
+  chests: '/character/chests',
+  appearance: '/character/appearance',
+} as const satisfies Record<CharacterLink, string>;
 
 export default function CharacterScreen() {
   const character = useCharacter();
   const catalog = useCatalog();
   const create = useCreateCharacter();
+  const ready = character.data?.status === 'ready';
+  const streaks = useStreaks(ready);
 
   if (character.isLoading) return <LoadingState />;
   if (!character.data) {
@@ -21,7 +40,10 @@ export default function CharacterScreen() {
   const refresh = (
     <RefreshControl
       refreshing={character.isRefetching}
-      onRefresh={() => void character.refetch()}
+      onRefresh={() => {
+        void character.refetch();
+        void streaks.refetch();
+      }}
     />
   );
 
@@ -44,19 +66,15 @@ export default function CharacterScreen() {
   }
 
   const { sheet, fetchedAt, fromCache } = character.data;
-  const className =
-    catalog.data?.classes.find((definition) => definition.key === sheet.character_class)?.name ??
-    sheet.character_class;
   return (
     <Screen refreshControl={refresh}>
       <CharacterDashboard
         sheet={sheet}
-        className={className}
-        attributeDefinitions={catalog.data?.attributes ?? []}
+        catalog={catalog.data}
+        dailyStreak={streaks.data?.data.daily}
         fetchedAt={fetchedAt}
         fromCache={fromCache}
-        onAllocate={() => router.push('/character/allocate')}
-        onOpenRewards={() => router.push('/character/rewards')}
+        onOpen={(link) => router.push(LINK_ROUTES[link])}
       />
     </Screen>
   );

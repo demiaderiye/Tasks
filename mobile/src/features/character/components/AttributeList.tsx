@@ -5,6 +5,8 @@ import { colors, radius, spacing } from '@/constants/theme';
 
 interface AttributeListProps {
   values: AttributeValues;
+  /** Equipment modifiers shown on top of the base values (display mode). */
+  bonuses?: AttributeValues;
   /** Catalog names and descriptions; falls back to the attribute key. */
   definitions?: readonly CatalogEntry[];
   /** Allocation mode: previewed points per attribute plus the +/- handlers. */
@@ -13,9 +15,13 @@ interface AttributeListProps {
   onAdjust?: (attribute: Attribute, delta: 1 | -1) => void;
 }
 
-/** Primary attributes; with `onAdjust` it doubles as the allocation editor. */
+/**
+ * Primary attributes; with `onAdjust` it doubles as the allocation editor. Equipment
+ * bonuses are displayed separately because allocation only ever changes base values.
+ */
 export function AttributeList({
   values,
+  bonuses,
   definitions = [],
   preview,
   canIncrease,
@@ -28,7 +34,8 @@ export function AttributeList({
         const definition = byKey.get(attribute);
         const name = definition?.name ?? attribute;
         const added = preview?.[attribute] ?? 0;
-        const total = values[attribute] + added;
+        const bonus = bonuses?.[attribute] ?? 0;
+        const total = values[attribute] + added + bonus;
         return (
           <View key={attribute} style={styles.row}>
             <View style={styles.label}>
@@ -53,9 +60,23 @@ export function AttributeList({
                 />
               </View>
             ) : null}
-            <Text style={styles.value} accessibilityLabel={`${name} ${total}`}>
+            <Text
+              style={styles.value}
+              accessibilityLabel={
+                bonus !== 0
+                  ? `${name} ${total}, including ${bonus} from equipment`
+                  : `${name} ${total}`
+              }
+            >
               {total}
               {added > 0 ? <Text style={styles.added}> (+{added})</Text> : null}
+              {bonus !== 0 ? (
+                <Text style={styles.bonus}>
+                  {' '}
+                  ({bonus > 0 ? '+' : ''}
+                  {bonus} gear)
+                </Text>
+              ) : null}
             </Text>
           </View>
         );
@@ -104,6 +125,7 @@ const styles = StyleSheet.create({
   description: { color: colors.textMuted, fontSize: 13 },
   value: { color: colors.text, fontWeight: '700', fontSize: 18, minWidth: 40, textAlign: 'right' },
   added: { color: colors.success, fontSize: 14 },
+  bonus: { color: colors.primary, fontSize: 13 },
   stepper: { flexDirection: 'row', gap: spacing.sm },
   stepButton: {
     width: 36,

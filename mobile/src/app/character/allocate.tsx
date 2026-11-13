@@ -5,11 +5,11 @@ import { StyleSheet, Text } from 'react-native';
 import { userFacingMessage } from '@/api/errors';
 import type { CharacterSheet } from '@/api/types';
 import { Button } from '@/components/Button';
-import { EmptyState, ErrorMessage, LoadingState } from '@/components/StatusViews';
 import { Screen } from '@/components/Screen';
 import { colors, typography } from '@/constants/theme';
 import { AttributeList } from '@/features/character/components/AttributeList';
-import { useAllocateAttributes, useCatalog, useCharacter } from '@/features/character/hooks';
+import { CharacterGate } from '@/features/character/components/CharacterGate';
+import { useAllocateAttributes, useCatalog } from '@/features/character/hooks';
 import {
   EMPTY_ALLOCATION,
   adjustAllocation,
@@ -20,16 +20,12 @@ import {
 } from '@/features/character/progression';
 
 export default function AllocateScreen() {
-  const character = useCharacter();
-  if (character.isLoading) return <LoadingState />;
-  if (!character.data) {
-    return <ErrorMessage error={character.error} onRetry={() => void character.refetch()} />;
-  }
-  if (character.data.status === 'none') {
-    return <EmptyState title="No hero yet" message="Create your hero on the Hero tab." />;
-  }
-  // Keyed so the preview resets whenever the server sheet changes.
-  return <AllocationEditor key={character.data.sheet.updated_at} sheet={character.data.sheet} />;
+  return (
+    <CharacterGate>
+      {/* Keyed so the preview resets whenever the server sheet changes. */}
+      {({ sheet }) => <AllocationEditor key={sheet.updated_at} sheet={sheet} />}
+    </CharacterGate>
+  );
 }
 
 function AllocationEditor({ sheet }: { sheet: CharacterSheet }) {

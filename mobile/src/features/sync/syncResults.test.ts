@@ -1,6 +1,7 @@
 import { describe, expect, it } from '@jest/globals';
 
 import type { RewardSummary, SyncOperationResult } from '@/api/types';
+import { GRANT } from '@/features/character/testFixtures';
 
 import type { OutboxEntry } from './outboxPlanner';
 import { summarizeResults } from './syncResults';
@@ -69,18 +70,7 @@ describe('summarizeResults', () => {
   });
 
   it('collects only rewards the server confirmed, including replays and reversals', () => {
-    const grant: RewardSummary = {
-      id: 'g1',
-      kind: 'grant',
-      character_xp: 50,
-      gold: 20,
-      skill_xp: [{ skill: 'discipline', skill_xp: 25 }],
-      level_before: 1,
-      level_after: 1,
-      leveled_up: false,
-      attribute_points_awarded: 0,
-      created_at: '2026-11-12T15:00:00Z',
-    };
+    const grant: RewardSummary = GRANT;
     const reversal: RewardSummary = { ...grant, id: 'r1', kind: 'reversal', character_xp: -50 };
 
     const summary = summarizeResults(

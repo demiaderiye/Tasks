@@ -147,9 +147,16 @@ export interface SyncResponse {
   cursor: IsoDateTime;
 }
 
-// --- Progression (Phase 2). Everything here is computed by the server. ---
+// --- Progression. Everything here is computed by the server; the client only renders. ---
 
-export const ATTRIBUTES = ['strength', 'intelligence', 'dexterity', 'vitality'] as const;
+export const ATTRIBUTES = [
+  'strength',
+  'dexterity',
+  'vitality',
+  'intelligence',
+  'wisdom',
+  'charisma',
+] as const;
 export type Attribute = (typeof ATTRIBUTES)[number];
 export type AttributeValues = Record<Attribute, number>;
 
@@ -169,23 +176,121 @@ export interface CatalogEntry {
   description: string;
 }
 
+export interface SkillDefinition extends CatalogEntry {
+  /** Governing attribute. */
+  attribute: Attribute;
+  icon: string;
+}
+
 export interface CharacterClassDefinition extends CatalogEntry {
-  focus: Attribute[];
+  primary_attributes: Attribute[];
   starting_attributes: AttributeValues;
+  proficient_skills: string[];
+  preferred_weapons: string[];
+  starting_items: string[];
+  combat_role: string;
+  theme_color: string;
+}
+
+export interface AppearanceOption {
+  key: string;
+  name: string;
+  color: string | null;
+}
+
+export interface AppearanceFeature {
+  key: string;
+  name: string;
+  default: string;
+  options: AppearanceOption[];
+}
+
+/** Feature key -> option key, e.g. {hairstyle: 'curly'}. */
+export type Appearance = Record<string, string>;
+
+export interface ItemDefinition extends CatalogEntry {
+  category: string;
+  rarity: string;
+  slot: string | null;
+  weapon_category: string | null;
+  stackable: boolean;
+  max_stack: number;
+  gold_value: number;
+  modifiers: Partial<AttributeValues>;
+}
+
+export interface RarityDefinition {
+  key: string;
+  name: string;
+  color: string;
+  rank: number;
+}
+
+export interface ChestOdds {
+  item: string;
+  weight: number;
+  /** Chance per roll, rounded to 0.1%. */
+  chance_percent: number;
+}
+
+export interface ChestDefinition extends CatalogEntry {
+  gold_cost: number;
+  rolls: number;
+  version: number;
+  odds: ChestOdds[];
+}
+
+export interface StreakMilestone {
+  length: number;
+  gold: number;
+}
+
+export interface ReturnBonusRules {
+  inactivity_days: number;
+  multiplier: number;
+  completions: number;
+  duration_hours: number;
+  cooldown_days: number;
+  max_bonus_gold: number;
 }
 
 export interface Catalog {
   classes: CharacterClassDefinition[];
   attributes: CatalogEntry[];
-  skills: CatalogEntry[];
+  skills: SkillDefinition[];
   /** Trained by tasks whose category maps to no skill. */
   default_skill: string;
+  proficiency_bonus: number;
+  appearance_version: number;
+  appearance: AppearanceFeature[];
+  rarities: RarityDefinition[];
+  slots: { key: string; name: string }[];
+  items: ItemDefinition[];
+  chests: ChestDefinition[];
+  streak_milestones: { task: StreakMilestone[]; daily: StreakMilestone[] };
+  return_bonus: ReturnBonusRules;
 }
 
 export interface SkillStanding {
   skill: string;
   name: string;
+  attribute: Attribute;
+  proficient: boolean;
+  /** Effective attribute // 2 + level + proficiency. */
+  effective_value: number;
   progress: LevelProgress;
+}
+
+export interface ReturnBonus {
+  id: Uuid;
+  granted_at: IsoDateTime;
+  expires_at: IsoDateTime;
+  multiplier: number;
+  completions_total: number;
+  completions_used: number;
+  completions_remaining: number;
+  max_bonus_gold: number;
+  bonus_gold_awarded: number;
 }
 
 export interface CharacterSheet {
@@ -193,14 +298,60 @@ export interface CharacterSheet {
   name: string;
   character_class: string;
   ruleset_version: number;
+  appearance: Appearance;
+  appearance_version: number;
   progress: LevelProgress;
   gold: number;
   unspent_attribute_points: number;
+  /** Base values (what allocation changes). */
   attributes: AttributeValues;
+  equipment_bonuses: AttributeValues;
+  effective_attributes: AttributeValues;
   max_attribute_value: number;
   skills: SkillStanding[];
+  return_bonus: ReturnBonus | null;
   created_at: IsoDateTime;
   updated_at: IsoDateTime;
+}
+
+export interface InventoryItem {
+  id: Uuid;
+  item_key: string;
+  quantity: number;
+  /** '' when not equipped. */
+  equipped_slot: string;
+  source: string;
+  created_at: IsoDateTime;
+}
+
+export interface ChestOpening {
+  id: Uuid;
+  chest_key: string;
+  chest_version: number;
+  gold_cost: number;
+  items: { item_key: string; quantity: number }[];
+  created_at: IsoDateTime;
+}
+
+export interface ChestPurchaseResult {
+  opening: ChestOpening;
+  gold: number;
+}
+
+export interface StreakStatus {
+  current: number;
+  longest: number;
+  next_milestone: StreakMilestone | null;
+}
+
+export interface TaskStreak extends StreakStatus {
+  task_id: Uuid;
+  task_title: string;
+}
+
+export interface StreakSummary {
+  daily: StreakStatus;
+  tasks: TaskStreak[];
 }
 
 export interface RewardSkillXp {
@@ -208,12 +359,15 @@ export interface RewardSkillXp {
   skill_xp: number;
 }
 
-/** One reward ledger entry; reversals carry negative amounts. */
+/** One ledger entry; reversals and spending carry negative amounts. */
 export interface RewardSummary {
   id: Uuid;
-  kind: 'grant' | 'reversal';
+  kind: 'grant' | 'reversal' | 'spend';
+  source_type: 'task_completion' | 'streak_milestone' | 'chest_opening';
   character_xp: number;
   gold: number;
+  /** Part of `gold` from a welcome-back bonus. */
+  bonus_gold: number;
   skill_xp: RewardSkillXp[];
   level_before: number;
   level_after: number;
@@ -223,9 +377,11 @@ export interface RewardSummary {
 }
 
 export interface RewardHistoryEntry extends RewardSummary {
+  source_key: string;
   task_id: Uuid | null;
   task_title: string | null;
   completed_at: IsoDateTime | null;
+  chest_key: string | null;
 }
 
 export interface CategorySkills {

@@ -7,7 +7,8 @@ import { Screen } from '@/components/Screen';
 import { colors, typography } from '@/constants/theme';
 import { useCategoryColors } from '@/features/categories/hooks';
 import { RewardFeedback } from '@/features/character/components/RewardFeedback';
-import { useCharacter } from '@/features/character/hooks';
+import { DailyStreakCard, ReturnBonusBanner } from '@/features/character/components/StreakCard';
+import { useCharacter, useStreaks } from '@/features/character/hooks';
 import { SyncStatusBanner } from '@/features/sync/SyncStatusBanner';
 import { syncNow, useSyncStore } from '@/features/sync/syncStore';
 import { OccurrenceCard } from '@/features/tasks/components/OccurrenceCard';
@@ -22,7 +23,10 @@ export default function TodayScreen() {
   const toggle = useToggleOccurrence();
   const categoryColors = useCategoryColors();
   const isSyncing = useSyncStore((state) => state.isSyncing);
-  const characterStatus = useCharacter().data?.status;
+  const character = useCharacter().data;
+  const characterStatus = character?.status;
+  const dailyStreak = useStreaks(characterStatus === 'ready').data?.data.daily;
+  const returnBonus = character?.status === 'ready' ? character.sheet.return_bonus : null;
 
   const renderEntry = (entry: OccurrenceEntry) => (
     <OccurrenceCard
@@ -43,6 +47,7 @@ export default function TodayScreen() {
       <Text style={styles.date}>{formatDisplayDate(today)}</Text>
       <SyncStatusBanner />
       <RewardFeedback />
+      {returnBonus ? <ReturnBonusBanner bonus={returnBonus} /> : null}
       {characterStatus === 'none' ? (
         <Button
           label="Create your hero to earn XP"
@@ -59,6 +64,7 @@ export default function TodayScreen() {
             scheduled={data.dueToday.length}
             overdue={data.overdue.length}
           />
+          {dailyStreak ? <DailyStreakCard status={dailyStreak} /> : null}
           {data.overdue.length > 0 ? <Text style={styles.section}>Overdue</Text> : null}
           {data.overdue.map(renderEntry)}
           <Text style={styles.section}>Today</Text>

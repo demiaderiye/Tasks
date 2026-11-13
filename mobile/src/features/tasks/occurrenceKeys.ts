@@ -37,6 +37,24 @@ export interface LocalScheduleEdit {
 }
 
 /**
+ * The one-time instance follows its new date: moved when the date is free, dropped when a
+ * row for the new date already exists, created when there was no row to move.
+ */
+function moveOneTimeInstance(
+  current: LocalOccurrenceRow | undefined,
+  target: OccurrenceKey,
+  scheduledFor: IsoDate,
+  targetExists: boolean,
+): Partial<LocalScheduleEdit> {
+  if (current === undefined) {
+    return targetExists ? {} : { insert: { id: target, scheduledFor } };
+  }
+  return targetExists
+    ? { deleteIds: [current.id] }
+    : { move: { from: current.id, to: target, scheduledFor } };
+}
+
+/**
  * Local rows to drop, move or add after `before` became `after` offline.
  *
  * - One-time → one-time: the task keeps one logical instance, so it moves to the new
@@ -62,14 +80,10 @@ export function planLocalScheduleEdit(
       return plan;
     }
     const target = occurrenceKey(after.id, after.due_date);
-    if (current && !existing.has(target)) {
-      plan.move = { from: current.id, to: target, scheduledFor: after.due_date };
-    } else if (current) {
-      plan.deleteIds.push(current.id);
-    } else if (!existing.has(target)) {
-      plan.insert = { id: target, scheduledFor: after.due_date };
-    }
-    return plan;
+    return {
+      ...plan,
+      ...moveOneTimeInstance(current, target, after.due_date, existing.has(target)),
+    };
   }
 
   plan.deleteIds = rows

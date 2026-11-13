@@ -8,8 +8,11 @@ import {
   type Attribute,
   type AttributeValues,
   type LevelProgress,
+  type ReturnBonus,
+  type RewardHistoryEntry,
   type RewardSkillXp,
   type RewardSummary,
+  type StreakStatus,
 } from '@/api/types';
 import { CHARACTER_NAME_MAX_LENGTH, CHARACTER_NAME_MIN_LENGTH } from '@/constants/progression';
 
@@ -32,14 +35,17 @@ function signed(amount: number): string {
   return amount >= 0 ? `+${amount}` : `${amount}`;
 }
 
-/** e.g. ["+50 XP", "+20 gold", "+25 Discipline XP"]; reversals show negative amounts. */
+/**
+ * e.g. ["+50 XP", "+20 gold", "+25 Investigation XP"]; reversals show negative amounts.
+ * Zero amounts are left out (a chest purchase only spends gold).
+ */
 export function describeReward(
   reward: Pick<RewardSummary, 'character_xp' | 'gold' | 'skill_xp'>,
   skillNames: ReadonlyMap<string, string>,
 ): string[] {
   return [
-    `${signed(reward.character_xp)} XP`,
-    `${signed(reward.gold)} gold`,
+    ...(reward.character_xp !== 0 ? [`${signed(reward.character_xp)} XP`] : []),
+    ...(reward.gold !== 0 ? [`${signed(reward.gold)} gold`] : []),
     ...reward.skill_xp.map(
       (line) => `${signed(line.skill_xp)} ${skillNames.get(line.skill) ?? line.skill} XP`,
     ),
@@ -109,9 +115,11 @@ export type AllocationDraft = AttributeValues;
 
 export const EMPTY_ALLOCATION: AllocationDraft = {
   strength: 0,
-  intelligence: 0,
   dexterity: 0,
   vitality: 0,
+  intelligence: 0,
+  wisdom: 0,
+  charisma: 0,
 };
 
 export interface AllocationLimits {
@@ -142,12 +150,67 @@ export function adjustAllocation(
   delta: 1 | -1,
   limits: AllocationLimits,
 ): AllocationDraft {
-  if (delta === 1 && !canIncrease(draft, attribute, limits)) return draft;
-  if (delta === -1 && draft[attribute] === 0) return draft;
-  return { ...draft, [attribute]: draft[attribute] + delta };
+  const allowed = delta === 1 ? canIncrease(draft, attribute, limits) : draft[attribute] > 0;
+  return allowed ? { ...draft, [attribute]: draft[attribute] + delta } : draft;
 }
 
 /** Request body for POST /characters/me/allocate-attributes/ (positive entries only). */
 export function toAllocationRequest(draft: AllocationDraft): Partial<AttributeValues> {
   return Object.fromEntries(ATTRIBUTES.filter((a) => draft[a] > 0).map((a) => [a, draft[a]]));
+}
+
+// --- Streaks, return bonus and reward sources (all decided by the server) ---------------
+
+/** "+40 gold in 2 more" toward the next milestone; null when every milestone is reached. */
+export function describeNextMilestone(status: StreakStatus): string | null {
+  const next = status.next_milestone;
+  if (!next) return null;
+  return `+${next.gold} gold in ${next.length - status.current} more`;
+}
+
+export function describeDailyStreak(status: StreakStatus): string {
+  return status.current === 1 ? '1 perfect day' : `${status.current} perfect days`;
+}
+
+/** Task streaks count scheduled instances in a row, not calendar days. */
+export function describeTaskStreak(status: StreakStatus): string {
+  return `${status.current} in a row`;
+}
+
+export function describeReturnBonus(bonus: ReturnBonus): string {
+  return (
+    `Welcome back! ×${bonus.multiplier} gold on your next ${bonus.completions_remaining} ` +
+    `task(s), until ${new Date(bonus.expires_at).toLocaleString()} ` +
+    `(up to ${bonus.max_bonus_gold - bonus.bonus_gold_awarded} extra gold).`
+  );
+}
+
+/**
+ * What a ledger entry was for, e.g. "Daily streak milestone" or "Opened Iron chest".
+ * Whether it was reversed is shown separately, next to the date.
+ */
+export function rewardSourceLabel(
+  entry: Pick<
+    RewardHistoryEntry,
+    'source_type' | 'source_key' | 'kind' | 'task_title' | 'chest_key'
+  >,
+  chestNames: ReadonlyMap<string, string>,
+): string {
+  switch (entry.source_type) {
+    case 'task_completion':
+      return entry.task_title ?? 'Task';
+    case 'streak_milestone':
+      // Keys look like "daily:<start>:<length>" or "task:<id>:<start>:<length>".
+      return entry.source_key.startsWith('daily:')
+        ? 'Daily streak milestone'
+        : `Task streak milestone · ${entry.task_title ?? 'Task'}`;
+    case 'chest_opening': {
+      const key = entry.chest_key ?? '';
+      return `Opened ${chestNames.get(key) ?? (key || 'chest')}`;
+    }
+    default: {
+      const unexpected: never = entry.source_type;
+      return String(unexpected);
+    }
+  }
 }

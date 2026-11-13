@@ -124,13 +124,18 @@ All values are computed by the server; clients only display them.
 
 ```json
 {
-  "id": "uuid", "name": "Aria", "character_class": "mage", "ruleset_version": 1,
+  "id": "uuid", "name": "Aria", "character_class": "mage", "ruleset_version": 2,
+  "appearance": {"hairstyle": "ponytail", "...": "..."}, "appearance_version": 1,
   "progress": {"level": 2, "total_xp": 150, "xp_into_level": 50,
                "xp_required_for_next_level": 282, "is_max_level": false},
   "gold": 70, "unspent_attribute_points": 3,
-  "attributes": {"strength": 3, "intelligence": 8, "dexterity": 4, "vitality": 5},
+  "attributes": {"strength": 3, "dexterity": 4, "vitality": 4, "intelligence": 7,
+                 "wisdom": 8, "charisma": 4},
+  "equipment_bonuses": {"wisdom": 2, "...": 0}, "effective_attributes": {"wisdom": 10, "...": 0},
   "max_attribute_value": 100,
-  "skills": [{"skill": "discipline", "name": "Discipline", "progress": {"level": 2, "...": 0}}],
+  "skills": [{"skill": "arcana", "name": "Arcana", "attribute": "wisdom", "proficient": true,
+              "effective_value": 8, "progress": {"level": 1, "...": 0}}],
+  "return_bonus": null,
   "created_at": "...", "updated_at": "..."
 }
 ```
@@ -140,11 +145,29 @@ also on a retried request), `POST /occurrences/{id}/reopen/` (the reversal) and 
 results; `null` when the user has no character or the completion predates it:
 
 ```json
-{"id": "uuid", "kind": "grant", "character_xp": 50, "gold": 20,
+{"id": "uuid", "kind": "grant", "source_type": "task_completion",
+ "character_xp": 50, "gold": 20, "bonus_gold": 0,
  "skill_xp": [{"skill": "knowledge", "skill_xp": 25}],
  "level_before": 3, "level_after": 4, "leveled_up": true,
  "attribute_points_awarded": 3, "created_at": "..."}
 ```
 
 Reversals have `kind: "reversal"` and negative amounts. Reward history entries add
-`task_id`, `task_title` and `completed_at`.
+`source_key`, `task_id`, `task_title`, `completed_at` and `chest_key`; chest purchases
+appear as `kind: "spend"`, `source_type: "chest_opening"` with negative gold.
+
+## Progression (Phase 3)
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/characters/catalog/` | Classes, attributes, skills (with governing `attribute`), appearance features, items, rarities, slots, chests **with odds** (`weight`, `chance_percent`), streak milestones, return-bonus rules. |
+| POST | `/characters/` | Now accepts `appearance` (validated; defaults per feature). Grants the class starting kit. |
+| PATCH | `/characters/me/appearance/` | `{"appearance": {...}}` → sheet. Cosmetic only. 400 `invalid_appearance`. |
+| GET | `/characters/me/inventory/` | Paginated owned items (`item_key`, `quantity`, `equipped_slot`, `source`). |
+| POST | `/characters/me/inventory/{id}/equip/` · `.../unequip/` | → sheet. Swaps out the slot's current item atomically. 400 `item_not_equippable`. |
+| GET | `/characters/me/chests/` | Paginated opening history (cost, version, rolled items). |
+| POST | `/characters/me/chests/` | `{"opening_id": "uuid", "chest": "wooden"}` → 201 `{opening, gold}`; the same `opening_id` again → 200 with the original result. 409 `insufficient_gold`, 400 `unknown_chest`. |
+| GET | `/characters/me/streaks/` | `{daily: {current, longest, next_milestone}, tasks: [{task_id, task_title, current, longest, next_milestone}]}` (recurring tasks only). |
+
+All endpoints answer 404 `character_not_found` until a character exists. Every value is
+computed by the server, including rolls, streaks, bonuses and effective values.

@@ -16,7 +16,7 @@ from django.db.models import Sum
 from django.urls import reverse
 from rest_framework.test import APIClient
 
-from apps.progression.config import RULESET_V1
+from apps.progression.config import RULESET_V2
 from apps.progression.models import Character, RewardGrant, RewardKind, SkillProgress
 from apps.tasks.models import Task, TaskCompletion
 from tests.conftest import NOW, TODAY
@@ -26,7 +26,7 @@ pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("frozen_time")]
 
 DAILY = {"frequency": "daily", "interval": 1, "start_date": TODAY.isoformat()}
 MONDAYS = {"frequency": "weekly", "weekdays": [0], "start_date": TODAY.isoformat()}  # not Thu
-REWARD = RULESET_V1.task_rewards_by_difficulty[3]
+REWARD = RULESET_V2.task_rewards_by_difficulty[3]
 
 
 class Device:

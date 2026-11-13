@@ -5,13 +5,15 @@ import type { RewardHistoryEntry } from '@/api/types';
 import { EmptyState, ErrorMessage, LoadingState } from '@/components/StatusViews';
 import { colors, radius, spacing } from '@/constants/theme';
 import { RewardChips } from '@/features/character/components/RewardChips';
-import { useRewardHistory, useSkillNames } from '@/features/character/hooks';
-import { describeReward } from '@/features/character/progression';
+import { useCatalog, useRewardHistory, useSkillNames } from '@/features/character/hooks';
+import { describeReward, rewardSourceLabel } from '@/features/character/progression';
 
 /** Reward ledger, loaded a page at a time as the list scrolls (online only). */
 export default function RewardHistoryScreen() {
   const history = useRewardHistory();
   const skillNames = useSkillNames();
+  const chests = useCatalog().data?.chests;
+  const chestNames = new Map((chests ?? []).map((chest) => [chest.key, chest.name]));
 
   if (history.isLoading) return <LoadingState />;
   if (!history.data) {
@@ -32,7 +34,9 @@ export default function RewardHistoryScreen() {
           <EmptyState title="No rewards yet" message="Complete a task to earn your first XP." />
         }
         ListFooterComponent={history.isFetchingNextPage ? <LoadingState /> : undefined}
-        renderItem={({ item }) => <RewardRow entry={item} skillNames={skillNames} />}
+        renderItem={({ item }) => (
+          <RewardRow entry={item} skillNames={skillNames} chestNames={chestNames} />
+        )}
       />
     </SafeAreaView>
   );
@@ -41,26 +45,37 @@ export default function RewardHistoryScreen() {
 function RewardRow({
   entry,
   skillNames,
+  chestNames,
 }: {
   entry: RewardHistoryEntry;
   skillNames: ReadonlyMap<string, string>;
+  chestNames: ReadonlyMap<string, string>;
 }) {
   const reversed = entry.kind === 'reversal';
   const when = entry.completed_at ?? entry.created_at;
   return (
     <View style={styles.row}>
-      <Text style={styles.title}>{entry.task_title ?? 'Task'}</Text>
+      <Text style={styles.title}>{rewardSourceLabel(entry, chestNames)}</Text>
       <Text style={styles.muted}>
-        {reversed ? 'Reopened — reward reversed' : 'Completed'} ·{' '}
+        {reversed ? 'Reversed (task reopened)' : HAPPENED[entry.source_type]} ·{' '}
         {new Date(when).toLocaleDateString()}
       </Text>
       <RewardChips parts={describeReward(entry, skillNames)} muted={reversed} />
+      {entry.bonus_gold > 0 ? (
+        <Text style={styles.muted}>Includes {entry.bonus_gold} welcome-back bonus gold</Text>
+      ) : null}
       {entry.leveled_up ? (
         <Text style={styles.level}>Reached level {entry.level_after}</Text>
       ) : null}
     </View>
   );
 }
+
+const HAPPENED: Record<RewardHistoryEntry['source_type'], string> = {
+  task_completion: 'Completed',
+  streak_milestone: 'Milestone reached',
+  chest_opening: 'Spent',
+};
 
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: colors.background },

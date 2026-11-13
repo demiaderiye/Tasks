@@ -1,4 +1,4 @@
-# Architecture — Phase 1 (tasks) and Phase 2 (character progression)
+# Architecture — Phase 1 (tasks), Phase 2 (progression), Phase 3 (RPG systems)
 
 ## 1. Overview
 
@@ -253,12 +253,13 @@ concurrent requests all resolve to the single existing entry
   backfill. Completing tasks without a character stays fully valid, and characters are
   never created implicitly.
 - Skill XP is split evenly across the skills the task's category maps to. The remainder
-  goes to the earliest skill in catalog order, and unmapped categories train the default
-  skill (Discipline).
+  goes to the earliest skill in catalog order. A category without an explicit mapping
+  trains the skills its name suggests (`SKILL_KEYWORDS`, whole-word prefixes), else the
+  ruleset's default skill (Investigation).
 - Reopening is refused (409 `reward_already_spent`) if the character no longer has the
-  gold to return. This can't happen in Phase 2, since nothing spends gold, but it keeps
-  balances non-negative and stops complete → spend → reopen loops from minting gold once
-  spending exists.
+  gold to return (including any milestone or welcome-back gold the completion earned).
+  This keeps balances non-negative and stops complete → buy chest → reopen loops from
+  minting gold now that chests spend it.
 
 **Mobile.**
 - The client never computes rewards or levels; it formats server values.
@@ -272,5 +273,139 @@ concurrent requests all resolve to the single existing entry
   category management.
 
 **Future combat.** Derived combat stats (health, damage, initiative, crit) will be computed
-from the stored base attributes plus future equipment and are never stored. Classes'
-`focus` attributes are the hook for class-specific abilities.
+from effective attributes (§8) and are never stored. Classes' `primary_attributes`,
+`preferred_weapons` and `combat_role` are the hooks for class abilities.
+
+## 8. Phase 3 — attributes, skills, classes, items, streaks, chests
+
+**Content is code, state is data.** Catalogs live in typed modules: `catalog.py`
+(attributes, skills, appearance options, category keywords), `classes.py` and `items.py`
+(items, rarities, slots, weapon categories, chests). Their colors (skin, hair, eyes,
+outfits, class themes, rarities) are named in `palette.py`, so content modules hold no
+hex literals; the mobile app's own colors are all in `constants/theme.ts`. Rows store only keys, and
+DB check constraints keep keys in the catalog. `/characters/catalog/` serves all of it,
+so the client never hardcodes balance or content.
+
+**Six attributes, fifteen skills.** Strength, Dexterity, Vitality, Intelligence, Wisdom,
+Charisma. Each skill has one governing attribute (see `catalog.py`). The Phase 2
+skills without an equivalent (`discipline`, `productivity`) were first kept as retired
+keys, then removed with their data (progression 0006, see the migration policy below).
+
+**Base vs effective values.** Allocation and migrations change only *base* attributes
+(`CharacterAttributes`). Equipment modifiers are summed on read (`stats.py`):
+`effective = base + modifiers`, and `skill value = effective attribute // 2 + skill level
++ proficiency bonus` (2 in ruleset v2, for the class's proficient skills). Nothing derived
+is stored, so equipping or unequipping can never corrupt a base value.
+
+**Classes.** Fighter, Ranger, Rogue, Mage, Summoner and Monk. Each has two primary
+attributes, starting attributes totalling 30, proficient skills, preferred weapon
+categories, a starting kit, a combat role and a theme color. The starting kit is
+granted inside the creation transaction.
+
+**Appearance.** Appearance is a versioned JSON of feature → option keys
+(`APPEARANCE_VERSION`). It is validated against the catalog on create and
+`PATCH /characters/me/appearance/`. It is cosmetic only and never touches progression.
+Adding options is compatible; removing or renaming one needs a new version and a data
+migration. The mobile portrait is a **layered placeholder made of plain Views**, one layer
+per feature. No art assets exist yet; drawn layers can replace them later without
+changing stored data.
+
+**Inventory and equipment.** `InventoryItem` is one row per owned equipment piece. Each
+stackable item has one stack row, capped at `max_stack`. Equipping locks the character,
+checks that the item has a slot, and moves any current occupant of that slot out in the
+same transaction. A partial unique index (one item per slot) is the database guarantee.
+
+**Streaks** (`streak_rules.py` is pure; `streaks.py` reads data):
+- *Task streak:* consecutive **scheduled instances** of one recurring task completed, not
+  calendar days. Off-days of a Mon/Wed/Fri task don't break it, and it survives schedule
+  revisions because instances come from the virtual timeline.
+- *Daily streak:* consecutive days on which **every** instance scheduled for that day
+  was completed **by the end of that day** in the user's timezone, judged by server
+  `completed_at`. Days with nothing scheduled are neutral. Today counts only once
+  finished and never breaks the run while still open. A late completion does not repair
+  a past day. Archiving a task does not buy a perfect day: a task counts for every day
+  before its `archived_at`.
+- Both are recomputed from history (`STREAK_LOOKBACK_DAYS` = 366) after each grant.
+  `StreakRecord` keeps only the best-ever length, a historical achievement that is not
+  lowered by reopens.
+- *Milestones* (3/7/14/30) pay gold through the ledger as `streak_milestone` entries
+  keyed `task:<id>:<run start>:<length>` or `daily:<run start>:<length>`. Each entry is
+  attached to the completion that reached it, and the unique
+  `(task_completion, source_type, source_key, kind)` makes each payout once-only.
+  Reopening that completion reverses its milestones too, and rebuilding the run pays
+  again exactly once.
+
+**Return-after-inactivity bonus** (`return_bonus.py`, ruleset v2):
+- *Trigger:* the first completion after ≥ 7 days without one, judged by server
+  `completed_at`, never client clocks. A first-ever completion is not a return.
+- *Effect:* ×1.5 **gold only**, never XP, on the next 3 completions within 48 h, capped
+  at 75 bonus gold in total.
+- *Limits:* at most once per 30 days (cooldown), and one bonus per triggering completion
+  (unique `triggered_by`).
+- *Ledger:* the extra gold is recorded as `bonus_gold` on the task grant and linked to the
+  `ReturnBonus`.
+- *Reopening:* the gold is reversed, but the use is not refunded, so complete/reopen
+  cannot farm it.
+
+**Chests: earned gold only.**
+- Chests cost gold from the ledger (a `spend` entry, `source_type = chest_opening`).
+- There are no real-money purchases, no premium currency, and no paid randomized rewards.
+- The server rolls with `secrets.SystemRandom`, from weights published with the catalog.
+  The UI shows each item's percentage before buying.
+- *Idempotency:* the client sends an `opening_id` per purchase, so a retry returns the
+  original result (200) instead of buying again.
+- *Concurrency:* the purchase locks the character row and is refused with 409 if gold is
+  short.
+- *Audit:* each opening stores the chest key, version and cost, and its rolled items as
+  `ChestOpeningItem` rows.
+- Future redeemable codes or new currencies must **not** bypass these restrictions
+  without a separate design review.
+
+**Reward source categories.** Every ledger entry has a `source_type`:
+`task_completion` (XP, gold, skill XP and any bonus gold), `streak_milestone` (gold) and
+`chest_opening` (gold spent). Real-world tasks stay the only source of XP.
+
+**Lock order** stays task → character for every write: completions, milestones, the
+bonus, equipment, chests and allocation.
+
+**Migration policy (0002–0005).**
+- Classes map warrior → fighter; mage and rogue keep their names. Wisdom and charisma
+  come from the mapped class's starting values.
+- Clear skill equivalents are renamed in progress rows *and* ledger lines
+  (`strength_training` → `acrobatics`, `knowledge` → `history`,
+  `creativity` → `performance`). Category mappings to the others are dropped.
+- Characters move to ruleset v2, and starting kits go to characters without inventory.
+- **Legacy removal (0006–0007, on request):** the retired skills `discipline` and
+  `productivity` were deleted together with their `SkillProgress` rows and their
+  `RewardSkillXp` ledger lines. This is the one deliberate exception to the append-only
+  ledger: both sides were removed, so every remaining balance still equals its lines,
+  and character XP, gold and levels were untouched. The step is irreversible (restore a
+  backup to undo). Ruleset v1 was removed from code at the same time; ledger entries
+  priced under it still record `ruleset_version = 1` as history (its curves and task
+  rewards were identical to v2's, and reversals copy recorded amounts, so nothing looks
+  v1 up).
+- Schema, data and constraints are separate migrations, because PostgreSQL refuses
+  ALTERs with pending trigger events in the same transaction.
+
+**Mobile.**
+- The catalog, inventory and streaks are cached read-only in SQLite `meta`
+  (`storage/jsonCache.ts`, the same mechanism as the character sheet). Offline they are
+  shown with their fetch time.
+- Equip, appearance and chests are online-only and disabled offline.
+- The chest reveal animation is decoration only (the items are already owned) and is
+  skipped under the OS "reduce motion" setting.
+
+## 9. Phase 4 extension points (documented only; nothing built)
+
+- **Quests, dungeons, events:** new ledger `source_type` values. Rewards must go through
+  `record_entry`, with their own idempotent `source_key`. Real-world task completion
+  stays the primary XP source; game content must not out-earn it.
+- **Combat:** derive stats from effective attributes and skill values (§8). Class
+  `combat_role`, `preferred_weapons` and item `weapon_category` are the inputs.
+- **Base building:** a new owned-state table keyed by catalog keys, like the inventory.
+  Spending goes through ledger `spend` entries.
+- **Multiple currencies / redeemable codes:** gold is currently a column with a ledger. A
+  second currency needs its own signed amount on the ledger, or a currency column, plus
+  a balance constraint. Codes need a server-side redemption table with single-use
+  constraints. Neither may buy randomized rewards with anything but earned currency
+  without a separate design review (§8).
