@@ -3,7 +3,15 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import type { Priority } from '@/api/types';
 import { PRIORITY_LABELS } from '@/constants/tasks';
-import { colors, radius, spacing } from '@/constants/theme';
+import {
+  borderWidths,
+  colors,
+  fontSizes,
+  fontWeights,
+  opacity,
+  radius,
+  spacing,
+} from '@/constants/theme';
 
 export interface CompletionControl {
   checked: boolean;
@@ -85,22 +93,22 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     backgroundColor: colors.surface,
     borderRadius: radius.lg,
-    borderWidth: 1,
+    borderWidth: borderWidths.thin,
     borderColor: colors.border,
     overflow: 'hidden',
     minHeight: 72,
   },
-  pressed: { opacity: 0.8 },
+  pressed: { opacity: opacity.pressed },
   categoryStripe: { width: 5, alignSelf: 'stretch' },
   checkbox: { paddingLeft: spacing.md },
-  body: { flex: 1, padding: spacing.md, gap: 2 },
-  title: { color: colors.text, fontSize: 16, fontWeight: '600' },
+  body: { flex: 1, padding: spacing.md, gap: spacing.xxs },
+  title: { color: colors.text, fontSize: fontSizes.lg, fontWeight: fontWeights.semibold },
   done: { textDecorationLine: 'line-through', color: colors.textMuted },
-  subtitle: { color: colors.textMuted, fontSize: 13 },
-  metaRow: { flexDirection: 'row', gap: spacing.md, marginTop: 2, alignItems: 'center' },
-  meta: { color: colors.textMuted, fontSize: 12 },
-  badge: { fontSize: 12, fontWeight: '600' },
-  note: { color: colors.textMuted, fontSize: 12, fontStyle: 'italic' },
+  subtitle: { color: colors.textMuted, fontSize: fontSizes.sm },
+  metaRow: { flexDirection: 'row', gap: spacing.md, marginTop: spacing.xxs, alignItems: 'center' },
+  meta: { color: colors.textMuted, fontSize: fontSizes.xs },
+  badge: { fontSize: fontSizes.xs, fontWeight: fontWeights.semibold },
+  note: { color: colors.textMuted, fontSize: fontSizes.xs, fontStyle: 'italic' },
 });
 
 const badgeTones = StyleSheet.create({

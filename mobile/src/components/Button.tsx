@@ -1,6 +1,6 @@
 import { ActivityIndicator, Pressable, StyleSheet, Text } from 'react-native';
 
-import { colors, radius, spacing } from '@/constants/theme';
+import { colors, fontSizes, fontWeights, opacity, radius, spacing } from '@/constants/theme';
 
 type ButtonVariant = 'primary' | 'secondary' | 'danger';
 
@@ -55,9 +55,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  label: { color: colors.primaryText, fontSize: 16, fontWeight: '600' },
+  label: { color: colors.primaryText, fontSize: fontSizes.lg, fontWeight: fontWeights.semibold },
   secondaryLabel: { color: colors.primary },
-  dimmed: { opacity: 0.6 },
+  dimmed: { opacity: opacity.dimmed },
 });
 
 const variantStyles = StyleSheet.create({

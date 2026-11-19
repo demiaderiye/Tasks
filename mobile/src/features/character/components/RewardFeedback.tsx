@@ -1,7 +1,7 @@
 import { router } from 'expo-router';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { colors, radius, spacing } from '@/constants/theme';
+import { borderWidths, colors, fontWeights, radius, spacing } from '@/constants/theme';
 import { useSyncStore } from '@/features/sync/syncStore';
 
 import { useSkillNames } from '../hooks';
@@ -48,12 +48,12 @@ const styles = StyleSheet.create({
   container: { gap: spacing.sm },
   card: {
     backgroundColor: colors.surface,
-    borderWidth: 1,
+    borderWidth: borderWidths.thin,
     borderColor: colors.border,
     borderRadius: radius.lg,
     padding: spacing.md,
     gap: spacing.sm,
   },
-  title: { color: colors.text, fontWeight: '600' },
-  dismiss: { color: colors.primary, fontWeight: '600' },
+  title: { color: colors.text, fontWeight: fontWeights.semibold },
+  dismiss: { color: colors.primary, fontWeight: fontWeights.semibold },
 });

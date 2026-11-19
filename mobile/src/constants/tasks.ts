@@ -1,15 +1,18 @@
 import type { Frequency, Priority } from '@/api/types';
 
-// Mirrors backend/apps/tasks/config.py. The backend enforces these; the app uses them for
-// form validation and pickers only.
-export const DIFFICULTY_MIN = 1;
-export const DIFFICULTY_MAX = 5;
-export const DIFFICULTY_DEFAULT = 2;
-export const MAX_RECURRENCE_INTERVAL = 99;
-export const TITLE_MAX_LENGTH = 200;
-export const REMINDER_REPEAT_INTERVAL_MIN_MINUTES = 5;
-export const REMINDER_REPEAT_INTERVAL_MAX_MINUTES = 240;
-export const MAX_REMINDER_REPEATS = 12;
+// Limits come from the backend (generated, see api/generatedDefinitions.ts); the backend
+// enforces them and the app uses them for form validation and pickers only. Labels and
+// picker options below are presentation and live only here.
+export {
+  MAX_RECURRENCE_INTERVAL,
+  MAX_REMINDER_REPEATS,
+  REMINDER_REPEAT_INTERVAL_MAX_MINUTES,
+  REMINDER_REPEAT_INTERVAL_MIN_MINUTES,
+  TASK_DIFFICULTY_DEFAULT,
+  TASK_DIFFICULTY_MAX,
+  TASK_DIFFICULTY_MIN,
+  TASK_TITLE_MAX_LENGTH,
+} from '@/api/generatedDefinitions';
 
 /** Repeat intervals offered in the task form (all within the backend's 5–240 bounds). */
 export const REMINDER_REPEAT_OPTIONS = [5, 10, 15, 30, 60, 120] as const;

@@ -8,6 +8,7 @@ from django.urls import reverse
 
 from apps.progression.catalog import Attribute, Skill
 from apps.progression.config import RULESET_V2
+from apps.progression.items import ItemCategory
 from apps.progression.models import CategorySkill, Character, RewardGrant
 from apps.progression.serializers import AttributeAllocationSerializer, AttributeValuesSerializer
 from tests.conftest import TODAY
@@ -59,8 +60,18 @@ class TestCatalog:
             "charisma": 5,
         }
         assert fighter["primary_attributes"] == ["strength", "vitality"]
-        assert fighter["starting_items"] == ["iron_sword", "wooden_shield"]
+        assert fighter["starting_items"][:2] == ["iron_sword", "wooden_shield"]
+        assert "knight_armor" in fighter["starting_items"]  # the class outfit
         assert {a["key"] for a in body["attributes"]} == {a.value for a in Attribute}
+        assert [a["abbreviation"] for a in body["attributes"]] == [
+            "STR",
+            "DEX",
+            "VIT",
+            "INT",
+            "WIS",
+            "CHA",
+        ]
+        assert {c["key"] for c in body["item_categories"]} == {c.value for c in ItemCategory}
         assert {s["key"] for s in body["skills"]} == {s.value for s in Skill}
         assert body["default_skill"] == RULESET_V2.default_skill
 

@@ -3,15 +3,18 @@
  * format: the local SQLite cache stores the same shapes, so no mapping layer is needed.
  */
 
+import { ATTRIBUTES, FREQUENCIES, PRIORITIES } from './generatedDefinitions';
+
 export type Uuid = string;
 /** Calendar date, YYYY-MM-DD. */
 export type IsoDate = string;
 /** ISO 8601 timestamp with offset. */
 export type IsoDateTime = string;
 
-export type Frequency = 'daily' | 'weekly' | 'monthly';
+// Finite values owned by the backend (generated); re-exported so callers import types here.
+export { ATTRIBUTES, FREQUENCIES, PRIORITIES };
 
-export const PRIORITIES = [1, 2, 3, 4] as const;
+export type Frequency = (typeof FREQUENCIES)[number];
 export type Priority = (typeof PRIORITIES)[number];
 
 export interface Recurrence {
@@ -149,14 +152,6 @@ export interface SyncResponse {
 
 // --- Progression. Everything here is computed by the server; the client only renders. ---
 
-export const ATTRIBUTES = [
-  'strength',
-  'dexterity',
-  'vitality',
-  'intelligence',
-  'wisdom',
-  'charisma',
-] as const;
 export type Attribute = (typeof ATTRIBUTES)[number];
 export type AttributeValues = Record<Attribute, number>;
 
@@ -176,6 +171,19 @@ export interface CatalogEntry {
   description: string;
 }
 
+export interface AttributeDefinition extends CatalogEntry {
+  key: Attribute;
+  /** Short label for compact displays, e.g. "STR". */
+  abbreviation: string;
+}
+
+export interface ItemCategoryDefinition {
+  key: string;
+  name: string;
+  /** Ionicons name, shown for items without art of their own. */
+  icon: string;
+}
+
 export interface SkillDefinition extends CatalogEntry {
   /** Governing attribute. */
   attribute: Attribute;
@@ -187,26 +195,17 @@ export interface CharacterClassDefinition extends CatalogEntry {
   starting_attributes: AttributeValues;
   proficient_skills: string[];
   preferred_weapons: string[];
+  /** Granted and equipped on creation, including the class's starting outfit. */
   starting_items: string[];
   combat_role: string;
   theme_color: string;
 }
 
-export interface AppearanceOption {
-  key: string;
-  name: string;
-  color: string | null;
-}
-
-export interface AppearanceFeature {
-  key: string;
-  name: string;
-  default: string;
-  options: AppearanceOption[];
-}
-
-/** Feature key -> option key, e.g. {hairstyle: 'curly'}. */
-export type Appearance = Record<string, string>;
+/**
+ * Art layer -> option (null = nothing on that layer), plus `hair_color`. As received from
+ * the server or cache; render it through `sanitizeAppearance`, never directly.
+ */
+export type Appearance = Record<string, string | null>;
 
 export interface ItemDefinition extends CatalogEntry {
   category: string;
@@ -217,6 +216,18 @@ export interface ItemDefinition extends CatalogEntry {
   max_stack: number;
   gold_value: number;
   modifiers: Partial<AttributeValues>;
+  /**
+   * Art while equipped: layer position -> outfit piece or base option, or null to hide
+   * that base clothing layer (e.g. {shoes: '3'}, {top: 'high_knight.undershirt', ...}).
+   */
+  appearance: Record<string, string | null>;
+  /** Outfit set the item belongs to (`Catalog.item_sets`), if any. */
+  item_set: string | null;
+}
+
+export interface ItemSetDefinition extends CatalogEntry {
+  /** The class that starts with this set, or null for sets found in chests. */
+  character_class: string | null;
 }
 
 export interface RarityDefinition {
@@ -256,16 +267,17 @@ export interface ReturnBonusRules {
 
 export interface Catalog {
   classes: CharacterClassDefinition[];
-  attributes: CatalogEntry[];
+  attributes: AttributeDefinition[];
   skills: SkillDefinition[];
   /** Trained by tasks whose category maps to no skill. */
   default_skill: string;
   proficiency_bonus: number;
   appearance_version: number;
-  appearance: AppearanceFeature[];
   rarities: RarityDefinition[];
   slots: { key: string; name: string }[];
   items: ItemDefinition[];
+  item_categories: ItemCategoryDefinition[];
+  item_sets: ItemSetDefinition[];
   chests: ChestDefinition[];
   streak_milestones: { task: StreakMilestone[]; daily: StreakMilestone[] };
   return_bonus: ReturnBonusRules;

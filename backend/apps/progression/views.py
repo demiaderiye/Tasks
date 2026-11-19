@@ -8,12 +8,13 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.accounts.request_user import authenticated_user
-from apps.progression.catalog import APPEARANCE_FEATURES, APPEARANCE_VERSION, ATTRIBUTES, SKILLS
+from apps.progression.appearance import APPEARANCE_VERSION
+from apps.progression.catalog import ATTRIBUTES, SKILLS
 from apps.progression.chests import ChestPurchase, open_chest
 from apps.progression.classes import CHARACTER_CLASSES
 from apps.progression.config import CURRENT_RULESET_VERSION, get_ruleset
 from apps.progression.inventory import equip_item, unequip_item
-from apps.progression.items import CHESTS, ITEMS, RARITIES, SLOTS
+from apps.progression.items import CHESTS, ITEM_CATEGORIES, ITEM_SETS, ITEMS, RARITIES, SLOTS
 from apps.progression.models import Character, ChestOpening, InventoryItem, RewardGrant
 from apps.progression.selectors import (
     active_character,
@@ -52,8 +53,9 @@ def _sheet_response(character: Character, status_code: int = status.HTTP_200_OK)
 
 
 class CatalogView(APIView):
-    """Everything the client renders the RPG with: classes, attributes, skills,
-    appearance options, items, chests (with odds), streak milestones and bonus rules."""
+    """Everything the client renders the RPG with: classes (with their starting look),
+    attributes, skills, items, chests (with odds), streak milestones and bonus rules.
+    Appearance options are the art bundled in the app (validated server-side)."""
 
     @extend_schema(responses=CatalogSerializer)
     def get(self, request: Request) -> Response:
@@ -66,10 +68,11 @@ class CatalogView(APIView):
             "default_skill": ruleset.default_skill,
             "proficiency_bonus": ruleset.proficiency_bonus,
             "appearance_version": APPEARANCE_VERSION,
-            "appearance": APPEARANCE_FEATURES,
             "rarities": RARITIES,
             "slots": SLOTS,
             "items": ITEMS,
+            "item_categories": ITEM_CATEGORIES,
+            "item_sets": ITEM_SETS,
             "chests": CHESTS,
             "streak_milestones": {
                 "task": ruleset.task_streak_milestones,

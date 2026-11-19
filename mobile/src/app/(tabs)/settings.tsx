@@ -9,7 +9,7 @@ import { confirmAction } from '@/components/confirmAction';
 import { ErrorMessage, LoadingState } from '@/components/StatusViews';
 import { Screen } from '@/components/Screen';
 import { TextField } from '@/components/TextField';
-import { colors, spacing, typography } from '@/constants/theme';
+import { colors, fontWeights, spacing, typography } from '@/constants/theme';
 import { useLogout } from '@/features/auth/hooks';
 import { requestReminderPermission } from '@/features/reminders/reminderScheduler';
 import { useProfile, useUpdateProfile } from '@/features/settings/hooks';
@@ -123,6 +123,6 @@ const styles = StyleSheet.create({
   heading: { ...typography.heading, color: colors.text, marginTop: spacing.md },
   muted: { color: colors.textMuted },
   row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  label: { color: colors.text, fontWeight: '600' },
+  label: { color: colors.text, fontWeight: fontWeights.semibold },
   error: { color: colors.danger },
 });

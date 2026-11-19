@@ -7,12 +7,8 @@ from django.db import models
 from django.db.models import F, Q
 
 from apps.core.models import TimestampedModel
-from apps.progression.catalog import (
-    APPEARANCE_VERSION,
-    ATTRIBUTES,
-    SKILLS,
-    default_appearance,
-)
+from apps.progression.appearance import APPEARANCE_VERSION, default_appearance
+from apps.progression.catalog import ATTRIBUTES, SKILLS
 from apps.progression.classes import CHARACTER_CLASSES
 from apps.progression.config import CHARACTER_NAME_MAX_LENGTH
 from apps.progression.exceptions import CharacterNotFoundError
@@ -74,9 +70,9 @@ class Character(TimestampedModel):
     total_xp = models.BigIntegerField(default=0)
     gold = models.BigIntegerField(default=0)
     unspent_attribute_points = models.PositiveIntegerField(default=0)
-    # Cosmetic choices, {feature: option} validated against catalog.APPEARANCE_FEATURES
-    # by services.validated_appearance (never stored unvalidated). Versioned so a future
-    # catalog change can be migrated explicitly.
+    # Cosmetic choices, {art layer: option, hair_color: color}, validated against the
+    # bundled art by appearance.validated_appearance (never stored unvalidated).
+    # Versioned so a change of the art's structure can be migrated explicitly.
     appearance = models.JSONField(default=default_appearance)
     appearance_version = models.PositiveSmallIntegerField(default=APPEARANCE_VERSION)
 

@@ -12,13 +12,12 @@ from django.db import IntegrityError, transaction
 from rest_framework.exceptions import NotFound
 
 from apps.accounts.models import User
-from apps.progression.catalog import (
-    APPEARANCE_FEATURE_MAP,
+from apps.progression.appearance import (
     APPEARANCE_VERSION,
-    Attribute,
-    Skill,
     default_appearance,
+    validated_appearance,
 )
+from apps.progression.catalog import Attribute, Skill
 from apps.progression.classes import CHARACTER_CLASSES, CharacterClass
 from apps.progression.config import CURRENT_RULESET_VERSION, get_ruleset
 from apps.progression.exceptions import (
@@ -26,7 +25,6 @@ from apps.progression.exceptions import (
     CharacterAlreadyExistsError,
     InsufficientAttributePointsError,
     InvalidAllocationError,
-    InvalidAppearanceError,
 )
 from apps.progression.inventory import grant_starting_kit
 from apps.progression.models import CategorySkill, Character, CharacterAttributes
@@ -39,7 +37,7 @@ class CharacterCreation:
     character_class: CharacterClass
     # Optional client-generated ID: resending the same creation returns the same character.
     character_id: UUID | None = None
-    # Partial choices are fine: missing features take their defaults.
+    # Partial choices are fine: missing layers take the default look.
     appearance: Mapping[str, Any] = field(default_factory=dict)
 
 
@@ -49,30 +47,12 @@ class CharacterCreationResult:
     created: bool
 
 
-def validated_appearance(choices: Mapping[str, Any]) -> dict[str, str]:
-    """Complete appearance from (possibly partial) choices; unknown features or options
-    are rejected rather than stored, so the JSON column only ever holds catalog values."""
-    errors: dict[str, str] = {}
-    appearance = default_appearance()
-    for feature_key, option in choices.items():
-        feature = APPEARANCE_FEATURE_MAP.get(feature_key)
-        if feature is None:
-            errors[feature_key] = "Unknown appearance feature."
-        elif option not in {choice.key for choice in feature.options}:
-            errors[feature_key] = f"Unknown option for {feature.name}."
-        else:
-            appearance[feature_key] = option
-    if errors:
-        raise InvalidAppearanceError("Invalid appearance.", details=errors)
-    return appearance
-
-
 def create_character(user: User, creation: CharacterCreation) -> CharacterCreationResult:
     replay = _replayed_creation(user, creation.character_id)
     if replay is not None:
         return replay
 
-    appearance = validated_appearance(creation.appearance)
+    appearance = validated_appearance(creation.appearance, default_appearance())
     class_definition = CHARACTER_CLASSES[creation.character_class]
     try:
         with transaction.atomic():
@@ -104,11 +84,11 @@ def create_character(user: User, creation: CharacterCreation) -> CharacterCreati
 
 
 def update_appearance(user: User, choices: Mapping[str, Any]) -> Character:
-    """Cosmetic only: class, level, XP, attributes, skills and items are untouched."""
-    appearance = validated_appearance(choices)
+    """Cosmetic only: class, level, XP, attributes, skills and items are untouched.
+    Partial choices change only the layers they name."""
     with transaction.atomic():
         character = Character.objects.require_locked_active(user.pk)
-        character.appearance = appearance
+        character.appearance = validated_appearance(choices, character.appearance)
         character.appearance_version = APPEARANCE_VERSION
         character.save(update_fields=["appearance", "appearance_version", "updated_at"])
     return character

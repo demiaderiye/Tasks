@@ -2,7 +2,7 @@ import DateTimePicker from '@react-native-community/datetimepicker';
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { colors, radius, spacing } from '@/constants/theme';
+import { borderWidths, colors, fontSizes, fontWeights, radius, spacing } from '@/constants/theme';
 import {
   formatDisplayDate,
   formatTime,
@@ -76,20 +76,20 @@ export function DateTimeField({
 
 const styles = StyleSheet.create({
   container: { gap: spacing.xs },
-  label: { color: colors.text, fontWeight: '600' },
+  label: { color: colors.text, fontWeight: fontWeights.semibold },
   row: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   field: {
     flex: 1,
     backgroundColor: colors.surface,
     borderColor: colors.border,
-    borderWidth: 1,
+    borderWidth: borderWidths.thin,
     borderRadius: radius.md,
     padding: spacing.md,
   },
   fieldError: { borderColor: colors.danger },
-  value: { color: colors.text, fontSize: 16 },
-  placeholder: { color: colors.textMuted, fontSize: 16 },
+  value: { color: colors.text, fontSize: fontSizes.lg },
+  placeholder: { color: colors.textMuted, fontSize: fontSizes.lg },
   clear: { padding: spacing.sm },
-  clearText: { color: colors.primary, fontWeight: '600' },
-  error: { color: colors.danger, fontSize: 13 },
+  clearText: { color: colors.primary, fontWeight: fontWeights.semibold },
+  error: { color: colors.danger, fontSize: fontSizes.sm },
 });

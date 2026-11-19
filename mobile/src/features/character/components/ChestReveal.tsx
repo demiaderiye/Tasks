@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { AccessibilityInfo, Animated, StyleSheet, Text, View } from 'react-native';
 
-import { colors, radius, spacing } from '@/constants/theme';
+import { borderWidths, colors, fontSizes, fontWeights, radius, spacing } from '@/constants/theme';
 
 import type { ReceivedItemView } from '../items';
 
@@ -99,15 +99,15 @@ const styles = StyleSheet.create({
     padding: spacing.lg,
     gap: spacing.sm,
   },
-  title: { color: colors.text, fontWeight: '700', fontSize: 17 },
+  title: { color: colors.text, fontWeight: fontWeights.bold, fontSize: fontSizes.xl },
   item: {
     backgroundColor: colors.surface,
-    borderWidth: 2,
+    borderWidth: borderWidths.medium,
     borderRadius: radius.md,
     padding: spacing.md,
     flexDirection: 'row',
     justifyContent: 'space-between',
   },
-  itemName: { color: colors.text, fontWeight: '600' },
-  rarity: { fontWeight: '700' },
+  itemName: { color: colors.text, fontWeight: fontWeights.semibold },
+  rarity: { fontWeight: fontWeights.bold },
 });

@@ -3,7 +3,7 @@ import { StyleSheet, Text } from 'react-native';
 import { z } from 'zod';
 
 import { Screen } from '@/components/Screen';
-import { colors, spacing, typography } from '@/constants/theme';
+import { colors, fontWeights, spacing, typography } from '@/constants/theme';
 import { AuthForm } from '@/features/auth/components/AuthForm';
 import { useLogin } from '@/features/auth/hooks';
 
@@ -38,5 +38,10 @@ export default function LoginScreen() {
 const styles = StyleSheet.create({
   title: { ...typography.title, color: colors.text, marginTop: spacing.xl },
   subtitle: { color: colors.textMuted, marginBottom: spacing.lg },
-  link: { color: colors.primary, fontWeight: '600', textAlign: 'center', padding: spacing.md },
+  link: {
+    color: colors.primary,
+    fontWeight: fontWeights.semibold,
+    textAlign: 'center',
+    padding: spacing.md,
+  },
 });

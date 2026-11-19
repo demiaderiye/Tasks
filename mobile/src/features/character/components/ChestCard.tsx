@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import type { ChestDefinition } from '@/api/types';
 import { Button } from '@/components/Button';
-import { colors, radius, spacing } from '@/constants/theme';
+import { borderWidths, colors, fontSizes, fontWeights, radius, spacing } from '@/constants/theme';
 
 import type { ChestAvailability, ChestOddsView } from '../items';
 
@@ -69,16 +69,16 @@ export function ChestCard({ chest, odds, availability, opening, onOpen }: ChestC
 const styles = StyleSheet.create({
   card: {
     backgroundColor: colors.surface,
-    borderWidth: 1,
+    borderWidth: borderWidths.thin,
     borderColor: colors.border,
     borderRadius: radius.lg,
     padding: spacing.lg,
     gap: spacing.sm,
   },
-  name: { color: colors.text, fontWeight: '700', fontSize: 17 },
+  name: { color: colors.text, fontWeight: fontWeights.bold, fontSize: fontSizes.xl },
   body: { color: colors.text },
-  muted: { color: colors.textMuted, fontSize: 13 },
-  link: { color: colors.primary, fontWeight: '600' },
+  muted: { color: colors.textMuted, fontSize: fontSizes.sm },
+  link: { color: colors.primary, fontWeight: fontWeights.semibold },
   odds: { gap: spacing.xs },
   oddsRow: { flexDirection: 'row', justifyContent: 'space-between', gap: spacing.sm },
   oddsName: { flexShrink: 1 },

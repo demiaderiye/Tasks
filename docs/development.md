@@ -111,6 +111,51 @@ Ninja is not long-path aware). Fix used on the reference machine:
 Alternatively clone the repo to a short path (e.g. `C:\trpg`). A `subst` drive does not
 work (Node resolves it back to the real path and codegen fails).
 
+### Generated client definitions
+
+Backend limits and identifiers the app needs at build time (task difficulty range, title
+length, recurrence and reminder bounds, frequencies, priorities, character name length,
+attribute keys) are written to `mobile/src/api/generatedDefinitions.ts`:
+
+```
+python manage.py export_client_definitions          # from backend/; --check verifies
+```
+
+Run it after changing any of those values; the backend tests fail while the file is
+stale. Game content (classes, items, slots, rarities, item categories, attribute
+abbreviations, chests) is served by the catalog API instead, so it is not generated.
+
+### Deployment order
+
+1. `python manage.py migrate` (schema and one-time format changes only).
+2. Operational backfills, when a release needs them, before traffic reaches the new
+   code. Today: `python manage.py backfill_class_outfits` (idempotent, safe to repeat;
+   `--dry-run` reports first) whenever a class outfit gains pieces.
+3. Start the application.
+
+Nothing mutates data at startup (`AppConfig.ready()` never writes).
+
+### Character art
+
+The chibi art lives in `mobile/assets/characters/`: `base_set/` (customizable layers)
+plus one folder per outfit set (audit and rules: docs/architecture.md §10). Outfit
+pieces are described in `mobile/scripts/character-art.config.mjs`. After adding,
+removing or renaming art, update that config if needed, regenerate the app registry and
+the server manifest, then run both test suites:
+
+```
+npm run generate:character-assets    # from mobile/; --check verifies they are current
+```
+
+The generator rejects any outfit PNG that no piece uses (list deliberately unused files
+under `unused` with a reason). A new outfit set also needs items in
+`backend/apps/progression/items.py` (and chest rewards or a class `outfit_set`) before
+players can get it.
+
+Never `require()` art with a computed path (Metro bundles static paths only), and never
+edit the generated files by hand. **License:** the art ships without a license or
+attribution file; confirm the creator's terms before distributing a build.
+
 ### Mobile checks
 
 ```bash

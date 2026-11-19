@@ -1,12 +1,11 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { randomUUID } from 'expo-crypto';
 import { useSQLiteContext } from 'expo-sqlite';
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 
 import { apiRequest } from '@/api/client';
 import { ApiError } from '@/api/errors';
 import type {
-  Appearance,
   AttributeValues,
   Catalog,
   CategorySkills,
@@ -22,12 +21,14 @@ import type {
 import { queryKeys } from '@/features/tasks/queryKeys';
 import { fetchWithOfflineCache, metaJsonCache, type CachedEntry } from '@/storage/jsonCache';
 
+import type { CharacterAppearance, ItemLook } from './appearance';
 import {
   loadCharacter,
   sqliteCharacterCache,
   storeServerSheet,
   type CharacterState,
 } from './characterSource';
+import { equippedItemLooks } from './equipment';
 
 /** The active character, or `{status: 'none'}`; served from cache when offline. */
 export function useCharacter() {
@@ -43,7 +44,7 @@ export function useCharacter() {
 }
 
 /**
- * Classes, attributes, skills, appearance options, items and chests: everything the RPG
+ * Classes (with their starting look), attributes, skills, items and chests: everything the RPG
  * screens render from. Cached offline so names and portraits still work without a network.
  */
 export function useCatalog() {
@@ -60,11 +61,13 @@ export function useCatalog() {
   });
 }
 
-/** Owned items (read-only offline copy when disconnected). */
-export function useInventory() {
+/** Owned items (read-only offline copy when disconnected). Disabled while there is no
+ * character: the endpoint answers 404 until then. */
+export function useInventory(enabled = true) {
   const db = useSQLiteContext();
   return useQuery({
     queryKey: queryKeys.inventory(),
+    enabled,
     queryFn: () =>
       fetchWithOfflineCache(
         metaJsonCache<CachedEntry<InventoryItem[]>>(db, 'inventory'),
@@ -74,6 +77,20 @@ export function useInventory() {
             .results,
       ),
   });
+}
+
+/**
+ * Art of the equipped items, from the cached inventory and catalog (offline too). Empty
+ * until both have loaded, so the bare appearance shows meanwhile.
+ */
+export function useEquippedLooks(enabled = true): ItemLook[] {
+  const inventory = useInventory(enabled);
+  const catalog = useCatalog();
+  const items = inventory.data?.data;
+  return useMemo(
+    () => (items && catalog.data ? equippedItemLooks(items, catalog.data) : []),
+    [items, catalog.data],
+  );
 }
 
 /**
@@ -110,7 +127,7 @@ function useStoreSheet() {
 export interface CharacterCreationInput {
   name: string;
   character_class: string;
-  appearance: Appearance;
+  appearance: CharacterAppearance;
 }
 
 /** Online-only. One client ID per form makes a retried request return the same hero. */
@@ -175,7 +192,7 @@ export function useEquipment() {
 export function useUpdateAppearance() {
   const storeSheet = useStoreSheet();
   return useMutation({
-    mutationFn: (appearance: Appearance) =>
+    mutationFn: (appearance: CharacterAppearance) =>
       apiRequest<CharacterSheet>('/characters/me/appearance/', {
         method: 'PATCH',
         body: { appearance },

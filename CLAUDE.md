@@ -37,11 +37,18 @@ opening), `CategorySkill`, `InventoryItem`, `ChestOpening`, `StreakRecord`,
   `streak_rules.py` (no ORM); reward workflow in `ledger.py`; character workflows in
   `services.py`, plus `inventory.py`, `chests.py`, `streaks.py` and `return_bonus.py`;
   reads and the derived character sheet in `selectors.py`; event wiring in
-  `receivers.py`; models in the `models/` package.
+  `receivers.py`; models in the `models/` package. Appearance: `appearance.py`
+  validates against `appearance_assets.py` (generated; never edit by hand). Outfits
+  (class starting sets, chest-only guard sets) are ordinary items in `items.py` whose
+  `appearance` draws art pieces; never store outfit art in the saved appearance.
 - Mobile: task and occurrence screens read only local SQLite, and their writes go through
   `taskCommands.ts` plus the sync outbox (categories, profile and character actions are
   online-only API calls; the character sheet, catalog, inventory and streaks have
-  read-only SQLite caches via `storage/jsonCache.ts`).
+  read-only SQLite caches via `storage/jsonCache.ts`). Characters are drawn only by
+  `CharacterRenderer` from the generated art registry (`npm run
+  generate:character-assets` after changing `mobile/assets/characters/` or
+  `mobile/scripts/character-art.config.mjs`; the registry describes art only, never
+  ownership, odds or stats).
   Server state uses TanStack Query; Zustand only for session and sync status.
 
 ### RPG boundary
@@ -60,11 +67,18 @@ No Redis, Celery, microservices, Kubernetes or game engine.
 
 ### Configuration
 - Domain settings live in `backend/apps/tasks/config.py`, `backend/apps/sync/config.py`
-  and `backend/apps/progression/config.py`. `mobile/src/constants/tasks.ts` and
-  `progression.ts` mirror the form-validation values; change both together.
+  and `backend/apps/progression/config.py`. The limits and identifiers the app needs at
+  build time are generated into `mobile/src/api/generatedDefinitions.ts` by `python
+  manage.py export_client_definitions` (tests fail when it is stale); never hand-copy a
+  backend value into the app. Everything else comes from the catalog API at runtime.
 - Progression rulesets are versioned: never edit a published ruleset; add a version.
 - Colors: backend catalog colors are named in `backend/apps/progression/palette.py`;
-  mobile colors live in `mobile/src/constants/theme.ts`. No hex literals elsewhere.
+  mobile colors, font sizes/weights, spacing, radii, border widths and state opacities
+  are tokens in `mobile/src/constants/theme.ts`. No raw values elsewhere
+  (`theme.test.ts` enforces it); catalog colors (rarity, class) are data, not literals.
+- Migrations are schema and one-time format changes only. Changes to players' data
+  (grants, backfills) go in idempotent management commands built on services (e.g.
+  `backfill_class_outfits`); never edit or delete a migration once it is shared.
 - `EXPO_PUBLIC_*` values are embedded in the app bundle, so never put secrets there.
   Tokens live in `expo-secure-store` only.
 

@@ -1,12 +1,13 @@
 /** Shared progression fixtures for tests (a trimmed copy of the server catalog). */
 import type {
-  AppearanceFeature,
   AttributeValues,
   Catalog,
   CharacterSheet,
   LevelProgress,
   RewardSummary,
 } from '@/api/types';
+
+import { DEFAULT_APPEARANCE } from './assets/generatedAssetRegistry';
 
 export const ZERO_ATTRIBUTES: AttributeValues = {
   strength: 0,
@@ -26,36 +27,6 @@ export const FIGHTER_ATTRIBUTES: AttributeValues = {
   charisma: 5,
 };
 
-const APPEARANCE: AppearanceFeature[] = [
-  {
-    key: 'skin_tone',
-    name: 'Skin tone',
-    default: 'sand',
-    options: [
-      { key: 'sand', name: 'Sand', color: '#E8B998' },
-      { key: 'umber', name: 'Umber', color: '#7A4B2E' },
-    ],
-  },
-  {
-    key: 'hairstyle',
-    name: 'Hairstyle',
-    default: 'short',
-    options: [
-      { key: 'short', name: 'Short', color: null },
-      { key: 'curly', name: 'Curly', color: null },
-    ],
-  },
-  {
-    key: 'outfit',
-    name: 'Outfit',
-    default: 'class',
-    options: [
-      { key: 'class', name: 'Class colors', color: null },
-      { key: 'robe', name: "Scholar's robe", color: '#3D3F8F' },
-    ],
-  },
-];
-
 export const CATALOG: Catalog = {
   classes: [
     {
@@ -66,7 +37,7 @@ export const CATALOG: Catalog = {
       starting_attributes: FIGHTER_ATTRIBUTES,
       proficient_skills: ['acrobatics', 'intimidation'],
       preferred_weapons: ['sword'],
-      starting_items: ['iron_sword'],
+      starting_items: ['iron_sword', 'knight_armor'],
       combat_role: 'Melee tank',
       theme_color: '#B0413E',
     },
@@ -91,12 +62,12 @@ export const CATALOG: Catalog = {
     },
   ],
   attributes: [
-    { key: 'strength', name: 'Strength', description: 'Physical power.' },
-    { key: 'dexterity', name: 'Dexterity', description: 'Speed and precision.' },
-    { key: 'vitality', name: 'Vitality', description: 'Physical resilience.' },
-    { key: 'intelligence', name: 'Intelligence', description: 'Reasoning and memory.' },
-    { key: 'wisdom', name: 'Wisdom', description: 'Insight and willpower.' },
-    { key: 'charisma', name: 'Charisma', description: 'Presence and persuasion.' },
+    { key: 'strength', name: 'Strength', description: 'Physical power.', abbreviation: 'STR' },
+    { key: 'dexterity', name: 'Dexterity', description: 'Speed.', abbreviation: 'DEX' },
+    { key: 'vitality', name: 'Vitality', description: 'Resilience.', abbreviation: 'VIT' },
+    { key: 'intelligence', name: 'Intelligence', description: 'Reason.', abbreviation: 'INT' },
+    { key: 'wisdom', name: 'Wisdom', description: 'Insight.', abbreviation: 'WIS' },
+    { key: 'charisma', name: 'Charisma', description: 'Presence.', abbreviation: 'CHA' },
   ],
   skills: [
     {
@@ -116,15 +87,18 @@ export const CATALOG: Catalog = {
   ],
   default_skill: 'investigation',
   proficiency_bonus: 2,
-  appearance_version: 1,
-  appearance: APPEARANCE,
+  appearance_version: 2,
   rarities: [
     { key: 'common', name: 'Common', color: '#8A8F98', rank: 1 },
     { key: 'rare', name: 'Rare', color: '#3B82F6', rank: 3 },
+    { key: 'epic', name: 'Epic', color: '#A855F7', rank: 4 },
   ],
   slots: [
     { key: 'main_hand', name: 'Main hand' },
     { key: 'off_hand', name: 'Off hand' },
+    { key: 'chest', name: 'Chest' },
+    { key: 'hands', name: 'Hands' },
+    { key: 'back', name: 'Back' },
   ],
   items: [
     {
@@ -139,6 +113,8 @@ export const CATALOG: Catalog = {
       max_stack: 1,
       gold_value: 20,
       modifiers: { strength: 1 },
+      appearance: {},
+      item_set: null,
     },
     {
       key: 'oak_shield',
@@ -152,6 +128,8 @@ export const CATALOG: Catalog = {
       max_stack: 1,
       gold_value: 60,
       modifiers: { vitality: 2, dexterity: -1 },
+      appearance: { shoes: '3' },
+      item_set: null,
     },
     {
       key: 'herb',
@@ -165,7 +143,90 @@ export const CATALOG: Catalog = {
       max_stack: 99,
       gold_value: 1,
       modifiers: {},
+      appearance: {},
+      item_set: null,
     },
+    {
+      key: 'knight_armor',
+      name: "Knight's Armor",
+      description: 'Steel plates.',
+      category: 'armor',
+      rarity: 'common',
+      slot: 'chest',
+      weapon_category: null,
+      stackable: false,
+      max_stack: 1,
+      gold_value: 0,
+      modifiers: {},
+      appearance: { top: 'knight.armor', gloves: null },
+      item_set: 'knight',
+    },
+    {
+      key: 'elven_guard_cape',
+      name: 'Elven Guard Cape',
+      description: 'Leaf collar.',
+      category: 'armor',
+      rarity: 'rare',
+      slot: 'back',
+      weapon_category: null,
+      stackable: false,
+      max_stack: 1,
+      gold_value: 0,
+      modifiers: {},
+      appearance: { back: 'elven_guard.cape', mantle: 'elven_guard.cape_mantle' },
+      item_set: 'elven_guard',
+    },
+    {
+      key: 'high_knight_sword',
+      name: 'High Knight Sword',
+      description: 'Gilded.',
+      category: 'weapon',
+      rarity: 'epic',
+      slot: 'main_hand',
+      weapon_category: 'sword',
+      stackable: false,
+      max_stack: 1,
+      gold_value: 0,
+      modifiers: {},
+      appearance: { weapon: 'high_knight.sword' },
+      item_set: 'high_knight',
+    },
+    {
+      key: 'high_knight_gauntlets',
+      name: 'High Knight Gauntlets',
+      description: 'Steel fingers.',
+      category: 'armor',
+      rarity: 'epic',
+      slot: 'hands',
+      weapon_category: null,
+      stackable: false,
+      max_stack: 1,
+      gold_value: 0,
+      modifiers: {},
+      appearance: { gloves: 'high_knight.gauntlets', bracers: 'high_knight.vambraces' },
+      item_set: 'high_knight',
+    },
+  ],
+  item_categories: [
+    { key: 'weapon', name: 'Weapons', icon: 'hammer-outline' },
+    { key: 'armor', name: 'Armor', icon: 'shirt-outline' },
+    { key: 'accessory', name: 'Accessories', icon: 'diamond-outline' },
+    { key: 'material', name: 'Materials', icon: 'cube-outline' },
+  ],
+  item_sets: [
+    {
+      key: 'knight',
+      name: "Knight's Outfit",
+      description: 'Fighter kit.',
+      character_class: 'fighter',
+    },
+    {
+      key: 'elven_guard',
+      name: 'Elven Guard',
+      description: 'Forest wardens.',
+      character_class: null,
+    },
+    { key: 'high_knight', name: 'High Knight', description: 'Champions.', character_class: null },
   ],
   chests: [
     {
@@ -178,6 +239,19 @@ export const CATALOG: Catalog = {
       odds: [
         { item: 'herb', weight: 70, chance_percent: 70 },
         { item: 'oak_shield', weight: 30, chance_percent: 30 },
+      ],
+    },
+    {
+      key: 'golden',
+      name: 'Golden chest',
+      description: 'Rare finds.',
+      gold_cost: 750,
+      rolls: 1,
+      version: 2,
+      odds: [
+        { item: 'elven_guard_cape', weight: 6, chance_percent: 60 },
+        { item: 'high_knight_sword', weight: 2, chance_percent: 20 },
+        { item: 'high_knight_gauntlets', weight: 2, chance_percent: 20 },
       ],
     },
   ],
@@ -210,8 +284,8 @@ export const SHEET: CharacterSheet = {
   name: 'Aria',
   character_class: 'fighter',
   ruleset_version: 2,
-  appearance: { skin_tone: 'sand', hairstyle: 'short', outfit: 'class' },
-  appearance_version: 1,
+  appearance: { ...DEFAULT_APPEARANCE, top: '7', bottom: '8', shoes: '3', gloves: '2' },
+  appearance_version: 2,
   progress: { ...levelProgress(2, 50, 282), total_xp: 150 },
   gold: 70,
   unspent_attribute_points: 3,

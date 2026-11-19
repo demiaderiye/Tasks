@@ -1,70 +1,67 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { StyleSheet, Text } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 
 import { userFacingMessage } from '@/api/errors';
-import type { Catalog, CharacterSheet } from '@/api/types';
+import type { CharacterSheet } from '@/api/types';
 import { Button } from '@/components/Button';
-import { ErrorMessage, LoadingState } from '@/components/StatusViews';
 import { Screen } from '@/components/Screen';
-import { colors } from '@/constants/theme';
-import { AppearanceEditor } from '@/features/character/components/AppearanceEditor';
+import { colors, spacing } from '@/constants/theme';
+import { sameAppearance, sanitizeAppearance } from '@/features/character/appearance';
+import { CharacterCustomizer } from '@/features/character/components/CharacterCustomizer';
 import { CharacterGate } from '@/features/character/components/CharacterGate';
-import { useCatalog, useUpdateAppearance } from '@/features/character/hooks';
+import { useEquippedLooks, useUpdateAppearance } from '@/features/character/hooks';
 
 export default function AppearanceScreen() {
-  const catalog = useCatalog();
-  if (catalog.isLoading) return <LoadingState />;
-  if (!catalog.data) {
-    return <ErrorMessage error={catalog.error} onRetry={() => void catalog.refetch()} />;
-  }
-  const catalogData = catalog.data;
   return (
     <CharacterGate>
       {({ sheet, fromCache }) => (
-        // Keyed so the draft resets whenever the server sheet changes.
-        <AppearanceDraft
-          key={sheet.updated_at}
-          sheet={sheet}
-          catalog={catalogData}
-          offline={fromCache}
-        />
+        // Keyed so the draft restarts from whatever the server last confirmed.
+        <AppearanceDraft key={sheet.updated_at} sheet={sheet} offline={fromCache} />
       )}
     </CharacterGate>
   );
 }
 
-function AppearanceDraft({
-  sheet,
-  catalog,
-  offline,
-}: {
-  sheet: CharacterSheet;
-  catalog: Catalog;
-  offline: boolean;
-}) {
+function AppearanceDraft({ sheet, offline }: { sheet: CharacterSheet; offline: boolean }) {
   const update = useUpdateAppearance();
-  const [draft, setDraft] = useState(sheet.appearance);
+  const itemLooks = useEquippedLooks();
+  const [saved] = useState(() => sanitizeAppearance(sheet.appearance));
+  const [draft, setDraft] = useState(saved);
+  const changed = !sameAppearance(draft, saved);
+
   return (
     <Screen>
       <Text style={styles.muted}>
-        Appearance is cosmetic only: it never changes attributes, skills or rewards.
+        Appearance is cosmetic only: it never changes attributes, skills, rewards or equipment.
       </Text>
-      <AppearanceEditor
-        catalog={catalog}
-        classKey={sheet.character_class}
+      <CharacterCustomizer
         value={draft}
         onChange={setDraft}
+        itemLooks={itemLooks}
         disabled={update.isPending}
       />
       {update.error ? <Text style={styles.error}>{userFacingMessage(update.error)}</Text> : null}
       <Button
         label="Save appearance"
         loading={update.isPending}
-        disabled={offline}
+        disabled={offline || !changed}
         onPress={() => update.mutate(draft, { onSuccess: () => router.back() })}
       />
       {offline ? <Text style={styles.muted}>Connect to save changes.</Text> : null}
+      <View style={styles.row}>
+        <View style={styles.flex}>
+          <Button
+            label="Undo changes"
+            variant="secondary"
+            disabled={!changed || update.isPending}
+            onPress={() => setDraft(saved)}
+          />
+        </View>
+        <View style={styles.flex}>
+          <Button label="Cancel" variant="secondary" onPress={() => router.back()} />
+        </View>
+      </View>
     </Screen>
   );
 }
@@ -72,4 +69,6 @@ function AppearanceDraft({
 const styles = StyleSheet.create({
   muted: { color: colors.textMuted },
   error: { color: colors.danger },
+  row: { flexDirection: 'row', gap: spacing.sm },
+  flex: { flex: 1 },
 });

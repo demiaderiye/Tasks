@@ -2,7 +2,7 @@
 # step 2 can rewrite the values they check. Steps are separate migrations because
 # PostgreSQL cannot ALTER a table with row updates still pending in the transaction.
 
-import apps.progression.catalog
+import apps.progression.appearance
 import django.db.models.deletion
 import uuid
 from django.conf import settings
@@ -113,7 +113,7 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name='character',
             name='appearance',
-            field=models.JSONField(default=apps.progression.catalog.default_appearance),
+            field=models.JSONField(default=apps.progression.appearance.default_appearance),
         ),
         migrations.AddField(
             model_name='character',

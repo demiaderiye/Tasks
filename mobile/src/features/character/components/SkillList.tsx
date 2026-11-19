@@ -2,7 +2,15 @@ import { StyleSheet, Text, View } from 'react-native';
 
 import { ATTRIBUTES, type CatalogEntry, type SkillStanding } from '@/api/types';
 import { ProgressBar } from '@/components/ProgressBar';
-import { colors, radius, spacing, typography } from '@/constants/theme';
+import {
+  borderWidths,
+  colors,
+  fontSizes,
+  fontWeights,
+  radius,
+  spacing,
+  typography,
+} from '@/constants/theme';
 
 import { describeLevelProgress, levelProgressRatio } from '../progression';
 
@@ -71,7 +79,7 @@ const styles = StyleSheet.create({
   group: {
     gap: spacing.md,
     backgroundColor: colors.surface,
-    borderWidth: 1,
+    borderWidth: borderWidths.thin,
     borderColor: colors.border,
     borderRadius: radius.md,
     padding: spacing.md,
@@ -79,7 +87,7 @@ const styles = StyleSheet.create({
   groupTitle: { ...typography.heading, color: colors.text },
   row: { gap: spacing.xs },
   header: { flexDirection: 'row', justifyContent: 'space-between', gap: spacing.sm },
-  name: { color: colors.text, fontWeight: '600', flexShrink: 1 },
-  badge: { color: colors.success, fontWeight: '600', fontSize: 13 },
-  level: { color: colors.textMuted, fontWeight: '600' },
+  name: { color: colors.text, fontWeight: fontWeights.semibold, flexShrink: 1 },
+  badge: { color: colors.success, fontWeight: fontWeights.semibold, fontSize: fontSizes.sm },
+  level: { color: colors.textMuted, fontWeight: fontWeights.semibold },
 });

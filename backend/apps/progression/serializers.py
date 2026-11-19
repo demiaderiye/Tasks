@@ -3,13 +3,13 @@ from typing import Any
 from rest_framework import serializers
 
 from apps.progression.catalog import SKILLS, Attribute, Skill
-from apps.progression.classes import CharacterClass
+from apps.progression.classes import CHARACTER_CLASSES, CharacterClass
 from apps.progression.config import (
     CHARACTER_NAME_MAX_LENGTH,
     CHARACTER_NAME_MIN_LENGTH,
     ReturnBonusRules,
 )
-from apps.progression.items import CHEST_DEFINITIONS
+from apps.progression.items import CHEST_DEFINITIONS, ItemSetDefinition
 from apps.progression.models import (
     ChestOpening,
     ChestOpeningItem,
@@ -39,6 +39,16 @@ class DefinitionSerializer(serializers.Serializer[Any]):
     description = serializers.CharField()
 
 
+class AttributeDefinitionSerializer(DefinitionSerializer):
+    abbreviation = serializers.CharField(help_text='Short label, e.g. "STR".')
+
+
+class ItemCategorySerializer(serializers.Serializer[Any]):
+    key = serializers.CharField()
+    name = serializers.CharField()
+    icon = serializers.CharField(help_text="Ionicons name, for items without art.")
+
+
 class SkillDefinitionSerializer(DefinitionSerializer):
     attribute = serializers.CharField(help_text="Governing attribute.")
     icon = serializers.CharField()
@@ -49,22 +59,12 @@ class CharacterClassSerializer(DefinitionSerializer):
     starting_attributes = AttributeValuesSerializer()
     proficient_skills = serializers.ListField(child=serializers.CharField())
     preferred_weapons = serializers.ListField(child=serializers.CharField())
-    starting_items = serializers.ListField(child=serializers.CharField())
+    starting_items = serializers.ListField(
+        child=serializers.CharField(),
+        help_text="Granted and equipped on creation, including the class's outfit set.",
+    )
     combat_role = serializers.CharField()
     theme_color = serializers.CharField()
-
-
-class AppearanceOptionSerializer(serializers.Serializer[Any]):
-    key = serializers.CharField()
-    name = serializers.CharField()
-    color = serializers.CharField(allow_null=True)
-
-
-class AppearanceFeatureSerializer(serializers.Serializer[Any]):
-    key = serializers.CharField()
-    name = serializers.CharField()
-    default = serializers.CharField()
-    options = AppearanceOptionSerializer(many=True)
 
 
 class ItemDefinitionSerializer(DefinitionSerializer):
@@ -76,6 +76,30 @@ class ItemDefinitionSerializer(DefinitionSerializer):
     max_stack = serializers.IntegerField()
     gold_value = serializers.IntegerField()
     modifiers = serializers.DictField(child=serializers.IntegerField())
+    appearance = serializers.DictField(
+        child=serializers.CharField(allow_null=True),
+        help_text=(
+            "Art while equipped: layer position -> outfit piece or base option, or null to "
+            "hide that base clothing layer."
+        ),
+    )
+    item_set = serializers.CharField(allow_null=True, help_text="Outfit set (catalog item_sets).")
+
+
+class ItemSetSerializer(DefinitionSerializer):
+    character_class = serializers.SerializerMethodField(
+        help_text="The class that starts with this set; null for sets found in chests."
+    )
+
+    def get_character_class(self, item_set: ItemSetDefinition) -> str | None:
+        return next(
+            (
+                definition.key.value
+                for definition in CHARACTER_CLASSES.values()
+                if definition.outfit_set == item_set.key
+            ),
+            None,
+        )
 
 
 class RarityDefinitionSerializer(serializers.Serializer[Any]):
@@ -143,17 +167,18 @@ class ReturnBonusRulesSerializer(serializers.Serializer[Any]):
 
 class CatalogSerializer(serializers.Serializer[dict[str, Any]]):
     classes = CharacterClassSerializer(many=True)
-    attributes = DefinitionSerializer(many=True)
+    attributes = AttributeDefinitionSerializer(many=True)
     skills = SkillDefinitionSerializer(many=True)
     default_skill = serializers.CharField(
         help_text="Skill trained by tasks whose category maps to no skill."
     )
     proficiency_bonus = serializers.IntegerField()
     appearance_version = serializers.IntegerField()
-    appearance = AppearanceFeatureSerializer(many=True)
     rarities = RarityDefinitionSerializer(many=True)
     slots = SlotDefinitionSerializer(many=True)
     items = ItemDefinitionSerializer(many=True)
+    item_categories = ItemCategorySerializer(many=True)
+    item_sets = ItemSetSerializer(many=True)
     chests = ChestDefinitionSerializer(many=True)
     streak_milestones = StreakMilestonesSerializer()
     return_bonus = ReturnBonusRulesSerializer()
@@ -163,9 +188,10 @@ class CatalogSerializer(serializers.Serializer[dict[str, Any]]):
 
 
 class AppearanceField(serializers.DictField):
-    """{feature: option}; services.validated_appearance checks it against the catalog."""
+    """{art layer: option or null, hair_color: color}; appearance.validated_appearance
+    checks it against the bundled art."""
 
-    child = serializers.CharField()
+    child = serializers.CharField(allow_null=True)
 
 
 class CharacterCreateSerializer(serializers.Serializer[None]):
@@ -176,7 +202,9 @@ class CharacterCreateSerializer(serializers.Serializer[None]):
         min_length=CHARACTER_NAME_MIN_LENGTH, max_length=CHARACTER_NAME_MAX_LENGTH
     )
     character_class = serializers.ChoiceField(choices=[c.value for c in CharacterClass])
-    appearance = AppearanceField(required=False, help_text="Missing features use defaults.")
+    appearance = AppearanceField(
+        required=False, help_text="Missing layers use the class's starting look."
+    )
 
     def validate_name(self, value: str) -> str:
         # CharField already trims; reject names that are only symbols or digits.
@@ -250,7 +278,9 @@ class CharacterSheetSerializer(serializers.Serializer[Any]):
     name = serializers.CharField(source="character.name")
     character_class = serializers.CharField(source="character.character_class")
     ruleset_version = serializers.IntegerField(source="character.ruleset_version")
-    appearance = serializers.DictField(source="character.appearance", child=serializers.CharField())
+    appearance = serializers.DictField(
+        source="character.appearance", child=serializers.CharField(allow_null=True)
+    )
     appearance_version = serializers.IntegerField(source="character.appearance_version")
     progress = LevelProgressSerializer()
     gold = serializers.IntegerField(source="character.gold")

@@ -2,6 +2,122 @@
 
 Resume here. Keep this file short: what exists, how it was verified, what is next.
 
+## Definitions, migrations, design tokens and equipment redesign (2026-11-16)
+
+| # | Increment | Status | Verification |
+|---|---|---|---|
+| 1 | Audit (definitions, migration DML, styling, equipment UI); baselines 424 backend / 168 mobile | Done | Both suites green before editing |
+| 2 | Attribute abbreviations + `item_categories` in the catalog; `export_client_definitions` generates the app's backend limits/identifiers (replaces hand-copied mirrors) | Done | `test_client_definitions.py`, catalog API tests |
+| 3 | Class outfit backfill moved from draft migration 0010 to `backfill_class_outfits` (service + `--dry-run`); migration DML audit and deployment order documented | Done | `test_backfill_class_outfits.py`; dry run on dev data: nothing to grant |
+| 4 | Theme tokens for font sizes/weights, 2px spacing, border widths, state opacities, viewer overlay; 28 files moved onto them | Done | `theme.test.ts` fails on any raw palette/type value |
+| 5–7 | Equipment screen: pinned preview + bonuses, virtualized tile grid with measured-art thumbnails, item/set style preview with stat change, full-screen viewer, combinable filters | Done | `equipment.test.ts`, `EquipmentScreen.test.tsx`, `appearance.test.ts`; emulator |
+| 8 | Verification + docs | Done | Below |
+
+Backend: **428 tests pass**, ruff/format/mypy strict clean, OpenAPI valid, no missing
+migrations, client definitions current. Mobile: **185 tests pass**, tsc/ESLint/Prettier
+clean, art registry current.
+
+Emulator (Pixel-size, 1080×2400): tiles with each item's own art, pinned character with
+"Equipped +2 WIS"; locked High Knight Cuirass and the whole set previewed ("Change: -2
+WIS"), full screen + Android back, Locked filter + Reset; Equip Padded Tunic → 200
+("+1 VIT, +2 WIS"), Mage's Coat re-equipped → 200; XP 300 / gold 40 unchanged.
+
+Dev DB (pg_dump backup first): migration 0010 removed (it was never committed); its
+applied row deleted; `migrate --check` clean.
+
+Decisions and limits:
+- Rarity and class colors stay server-sourced (`palette.py` via the catalog) instead of
+  being copied into the mobile theme, which would duplicate them.
+- The app is light-only (`userInterfaceStyle: light`); no dark theme was added.
+- Classes never forbid equipment; "Suits my class" only narrows the list.
+- Pinch-to-zoom would need a gesture library; the viewer uses a 2x zoom toggle instead.
+- Not exercised: a small-screen emulator and airplane mode on the new screen.
+
+## Art consolidation, class outfits and chest guard sets (2026-11-14)
+
+Design and audit: docs/architecture.md §10.
+
+| # | Increment | Status | Verification |
+|---|---|---|---|
+| 1 | Audit: 9 outfit sets (70 PNGs, same canvas); grouping, layer positions and figure cuts read from composites | Done | Composites of every set on every body type (scratch tooling) |
+| 2 | `mobile/character_assets/` → `mobile/assets/characters/base_set/` | Done | 551/551 hashes match, 0 name collisions; old folder removed (untracked; hash-verified backup kept in the session scratchpad) |
+| 3 | Generator reads `character-art.config.mjs`: base set + 56 outfit pieces, 28 positions, figure cuts; rejects unregistered art | Done | `characterAssets.test.ts` (16) |
+| 4 | Multipart renderer (`renderedLayers` per piece file), `withEquipment` hide-then-fill | Done | `appearance.test.ts`, `CharacterCustomizer.test.tsx`; emulator |
+| 5 | Class outfits as items (`outfit_set`, starting kits), slots hands/waist/back, migrations 0009–0010 | Done | `test_phase3_character.py`, `test_progression_rules.py`, `test_migrations.py` |
+| 6 | Guard sets (rare/rare/epic) in Iron/Golden chest pools (chest version 2), ownership server-side | Done | Chest unlock, retry, unowned-equip and appearance-cannot-unlock tests |
+| 7 | UI: creation preview in class outfit, customizer shows outfit, inventory preview + Collection (locked pieces) | Done | Component tests; emulator (Hero, customizer) |
+| 8 | Offline (bundled art + cached inventory/catalog) and verification + docs | Done | Below |
+
+Backend: **424 tests pass**, ruff/format/mypy strict clean, OpenAPI valid (no warnings),
+no missing migrations. Mobile: **168 tests pass**, tsc/ESLint/Prettier clean,
+`--check` reports the registry current, expo-doctor 20/20.
+
+Dev DB (pg_dump backup first): Ari (mage) received the mage outfit; cape, sash,
+trousers and boots were equipped into empty slots, the Mage's Coat went to the bag because
+the Padded Tunic (no art) keeps the chest slot. XP 300, gold 40, level 2 unchanged.
+
+Emulator: Hero page draws the cape behind and its mantle in front of the body, sash,
+trousers and boots, all aligned; the appearance editor's clothing tabs show the base
+clothes without the outfit plus the explanation.
+
+Decisions to confirm:
+- Guard and class outfit pieces add **no stats** (the brief forbids inventing bonuses).
+  They share slots with stat gear, so wearing them can cost stats. Add modifiers in
+  `items.py` if they should be real gear.
+- Ranger's Boots and Rogue's Trousers took over the +1 Dexterity of the Leather
+  Boots/Leggings they replaced in those starting kits.
+- Numbered bodies and the elf wear the straight cut; only `female_buff` uses the fitted cut.
+- Classes no longer have base-clothing outfits (`default_appearance` removed from the
+  catalog API): class looks are equipment now.
+- Repeated chest drops of an owned piece give another copy (existing chest behaviour).
+
+Gaps:
+- **Art license unknown** for the base set and the new sets.
+- Not exercised on the device: the inventory preview and Collection, creating a hero per
+  class, equipping a guard piece from a chest, the fitted cut, offline relaunch. Someone
+  was using the emulator during the run, so I stopped driving it.
+
+## Illustrated chibi characters (2026-11-13)
+
+Design and audit: docs/architecture.md §10.
+
+| # | Increment | Status | Verification |
+|---|---|---|---|
+| 1 | Asset audit: 551 PNGs, one 444×700 RGBA canvas; layer order and compatibility read from composites | Done | Contact sheets and composites (scratch tooling) |
+| 2 | Registry generator → app registry + server manifest; `--check` | Done | `characterAssets.test.ts` (fixture packs: casing, masks, non-images, bad PNGs, duplicates, missing colors) |
+| 3 | `CharacterRenderer` (one canvas box, explicit layer sizes, region framing) | Done | `CharacterCustomizer.test.tsx`; emulator |
+| 4 | `CharacterCustomizer` + `AssetSelector` (windowed thumbnails, hair colors, "No …" options, dress rules) | Done | Component tests; emulator |
+| 5 | Backend: appearance v2 validation, class outfits, item `appearance`, migration 0008 (v1 → art) | Done | `test_phase3_character.py`, `test_progression_rules.py`, `test_migrations.py` |
+| 6 | Creation and Hero integration; placeholder portrait removed | Done | Component tests; emulator |
+| 7 | Offline: bundled art + cached sheet/inventory/catalog | Done (by design + unit tests) | Not observed on device (see gaps) |
+| 8 | Verification + docs | Done | Below |
+
+Backend: **401 tests pass**, ruff/format/mypy strict clean, OpenAPI valid, no missing
+migrations. Mobile: **146 tests pass**, tsc/ESLint (0 warnings)/Prettier clean.
+
+Dev DB (pg_dump backup first): the v1 appearance (bronze, mohawk, black, blue, tunic)
+became body 12, hair 7 black, pupils 4, green shirt + olive shorts + boots; XP 300/gold
+40 unchanged and equal to the ledger.
+
+Emulator: Hero page draws the full-body character with all layers aligned; customizer
+thumbnails render in context; skin tone and a gown (top and shorts removed) applied
+live; Save → PATCH 200, Hero updated, progression unchanged.
+
+Found during the device run:
+- `Image` with `StyleSheet.absoluteFill` drew at the asset's intrinsic size on this RN
+  version. Fixed with explicit layer sizes.
+- A stale dev server from an earlier session was still bound to port 8000 and answered
+  with old serializers (400 on null layers). Stopped it.
+
+Gaps:
+- **Art license unknown.** The pack has no license or attribution file.
+- Offline rendering, bodysuit + bottom, equipment boots and creation were not exercised
+  on the device (automated tests only).
+- No physical device, TalkBack or iOS.
+- The first dev bundle downloaded very slowly on an emulator that had been up for a day;
+  a cold boot fixed it.
+
+
 ## Phase 2 legacy removal and code-rules pass (2026-11-13)
 
 - **Legacy removed:** retired skills `discipline`/`productivity` (catalog, API
@@ -77,7 +193,7 @@ Phase 3 gaps (not verified):
 - An old app build against the new server (Phase 2 clients would miss the new sheet
   fields).
 - CI has not run.
-- The portrait is a layered placeholder, not art.
+- The portrait was a layered placeholder (since replaced by the chibi art).
 
 Startup observation: once, right after relaunch with an expired access token, the Today
 screen showed a generic "Something went wrong" sync notice. The server log shows only

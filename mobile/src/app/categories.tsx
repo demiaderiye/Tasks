@@ -9,7 +9,16 @@ import { confirmAction } from '@/components/confirmAction';
 import { EmptyState } from '@/components/StatusViews';
 import { Screen } from '@/components/Screen';
 import { TextField } from '@/components/TextField';
-import { CATEGORY_COLORS, colors, radius, spacing, typography } from '@/constants/theme';
+import {
+  borderWidths,
+  CATEGORY_COLORS,
+  colors,
+  fontSizes,
+  fontWeights,
+  radius,
+  spacing,
+  typography,
+} from '@/constants/theme';
 import { useCategories, useCategoryActions } from '@/features/categories/hooks';
 import { useCatalog, useCategorySkills, useSetCategorySkills } from '@/features/character/hooks';
 
@@ -165,12 +174,12 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
     padding: spacing.lg,
     borderRadius: radius.lg,
-    borderWidth: 1,
+    borderWidth: borderWidths.thin,
     borderColor: colors.border,
   },
   swatches: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   swatch: { width: 32, height: 32, borderRadius: radius.pill },
-  swatchSelected: { borderWidth: 3, borderColor: colors.text },
+  swatchSelected: { borderWidth: borderWidths.thick, borderColor: colors.text },
   section: { ...typography.heading, color: colors.text, marginTop: spacing.sm },
   row: {
     flexDirection: 'row',
@@ -182,7 +191,7 @@ const styles = StyleSheet.create({
   },
   dot: { width: 14, height: 14, borderRadius: radius.pill },
   label: { flex: 1 },
-  name: { color: colors.text, fontSize: 16 },
-  action: { color: colors.primary, fontWeight: '600' },
+  name: { color: colors.text, fontSize: fontSizes.lg },
+  action: { color: colors.primary, fontWeight: fontWeights.semibold },
   danger: { color: colors.danger },
 });

@@ -30,11 +30,14 @@ class CharacterClassDefinition:
     # Proficient skills add the ruleset's proficiency bonus to their effective value.
     proficient_skills: tuple[Skill, ...]
     preferred_weapons: tuple[WeaponCategory, ...]
-    # Granted (and equipped) when the character is created.
+    # Granted (and equipped) when the character is created: the class's gear plus every
+    # item of its outfit set. Never other classes' outfits or chest-only sets.
     starting_items: tuple[str, ...]
     combat_role: str
-    # Portrait background / "class colors" outfit.
+    # UI accent for the class (badges, preview backdrop).
     theme_color: str
+    # items.ITEM_SETS key of the starting outfit (its items are in ``starting_items``).
+    outfit_set: str
 
 
 def _stats(
@@ -65,9 +68,17 @@ CHARACTER_CLASSES: Mapping[CharacterClass, CharacterClassDefinition] = MappingPr
             _stats(strength=8, dexterity=4, vitality=7, intelligence=3, wisdom=3, charisma=5),
             (_S.ACROBATICS, _S.INTIMIDATION, _S.SURVIVAL),
             (_W.SWORD, _W.AXE),
-            ("iron_sword", "wooden_shield"),
+            (
+                "iron_sword",
+                "wooden_shield",
+                "knight_armor",
+                "knight_breeches",
+                "knight_tasset_belt",
+                "knight_sabatons",
+            ),
             "Weapon attacks and defense",
             ClassTheme.FIGHTER,
+            "knight",
         ),
         CharacterClass.RANGER: CharacterClassDefinition(
             CharacterClass.RANGER,
@@ -77,9 +88,11 @@ CHARACTER_CLASSES: Mapping[CharacterClass, CharacterClassDefinition] = MappingPr
             _stats(strength=7, dexterity=8, vitality=5, intelligence=3, wisdom=4, charisma=3),
             (_S.PERCEPTION, _S.SURVIVAL, _S.ANIMAL_HANDLING),
             (_W.BOW,),
-            ("short_bow", "leather_boots"),
+            # Ranger's Boots replaced Leather Boots here and kept their +1 Dexterity.
+            ("short_bow", "ranger_jerkin", "ranger_trousers", "ranger_boots", "ranger_scarf"),
             "Ranged accuracy and positioning",
             ClassTheme.RANGER,
+            "ranger",
         ),
         CharacterClass.ROGUE: CharacterClassDefinition(
             CharacterClass.ROGUE,
@@ -89,9 +102,11 @@ CHARACTER_CLASSES: Mapping[CharacterClass, CharacterClassDefinition] = MappingPr
             _stats(strength=3, dexterity=8, vitality=4, intelligence=7, wisdom=3, charisma=5),
             (_S.STEALTH, _S.SLEIGHT_OF_HAND, _S.DECEPTION, _S.INVESTIGATION),
             (_W.DAGGER,),
-            ("hunting_knife", "leather_leggings"),
+            # Rogue's Trousers replaced Leather Leggings here and kept their +1 Dexterity.
+            ("hunting_knife", "rogue_coat", "rogue_trousers", "rogue_boots", "rogue_cape"),
             "Sneak attacks and precision",
             ClassTheme.ROGUE,
+            "rogue",
         ),
         CharacterClass.MAGE: CharacterClassDefinition(
             CharacterClass.MAGE,
@@ -101,9 +116,17 @@ CHARACTER_CLASSES: Mapping[CharacterClass, CharacterClassDefinition] = MappingPr
             _stats(strength=3, dexterity=4, vitality=4, intelligence=7, wisdom=8, charisma=4),
             (_S.ARCANA, _S.HISTORY, _S.INVESTIGATION),
             (_W.STAFF,),
-            ("apprentice_staff",),
+            (
+                "apprentice_staff",
+                "mage_coat",
+                "mage_sash",
+                "mage_trousers",
+                "mage_boots",
+                "mage_cape",
+            ),
             "Spells and magical damage",
             ClassTheme.MAGE,
+            "mage",
         ),
         CharacterClass.SUMMONER: CharacterClassDefinition(
             CharacterClass.SUMMONER,
@@ -113,9 +136,17 @@ CHARACTER_CLASSES: Mapping[CharacterClass, CharacterClassDefinition] = MappingPr
             _stats(strength=3, dexterity=4, vitality=4, intelligence=4, wisdom=7, charisma=8),
             (_S.ARCANA, _S.ANIMAL_HANDLING, _S.PERSUASION),
             (_W.STAFF,),
-            ("summoning_staff",),
+            (
+                "summoning_staff",
+                "summoner_tunic",
+                "summoner_trousers",
+                "summoner_boots",
+                "summoner_gloves",
+                "summoner_mantle",
+            ),
             "Summoned allies and companions",
             ClassTheme.SUMMONER,
+            "summoner",
         ),
         CharacterClass.MONK: CharacterClassDefinition(
             CharacterClass.MONK,
@@ -125,9 +156,10 @@ CHARACTER_CLASSES: Mapping[CharacterClass, CharacterClassDefinition] = MappingPr
             _stats(strength=5, dexterity=8, vitality=7, intelligence=3, wisdom=4, charisma=3),
             (_S.ACROBATICS, _S.INSIGHT, _S.MEDICINE),
             (_W.UNARMED,),
-            ("hand_wraps",),
+            ("hand_wraps", "monk_wrap_top", "monk_trousers"),
             "Rapid multi-hit attacks",
             ClassTheme.MONK,
+            "monk",
         ),
     }
 )

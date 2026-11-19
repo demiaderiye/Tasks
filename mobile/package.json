@@ -32,6 +32,7 @@
   "devDependencies": {
     "@testing-library/react-native": "^14.1.0",
     "@types/jest": "^30.0.0",
+    "@types/node": "26.6.6",
     "@types/react": "~19.3.0",
     "eslint": "^9.39.5",
     "eslint-config-expo": "^58.0.4",
@@ -50,6 +51,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "jest",
+    "generate:character-assets": "node scripts/generate-character-assets.mjs",
     "check": "npm run typecheck && npm run lint && npm run format:check && npm test"
   },
   "private": true,

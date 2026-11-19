@@ -1,7 +1,8 @@
-"""Character content catalog: attributes, skills and appearance options.
+"""Character content catalog: attributes and skills.
 
 Single source of truth: the API's catalog endpoint serves these definitions and the
-mobile app renders from it (cached offline), so no other copy exists. Balance numbers
+mobile app renders from it (cached offline), so no other copy exists. Appearance options
+come from the bundled art (appearance.py, appearance_assets.py). Balance numbers
 (rewards, curves, milestones) live in ``config.py``; items and chests in ``items.py``;
 classes in ``classes.py``.
 """
@@ -10,8 +11,6 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from types import MappingProxyType
-
-from apps.progression.palette import EyeColor, HairColor, OutfitColor, SkinTone
 
 
 class Attribute(StrEnum):
@@ -46,6 +45,8 @@ class AttributeDefinition:
     key: Attribute
     name: str
     description: str
+    # Short label for compact displays such as "+1 STR".
+    abbreviation: str
 
 
 @dataclass(frozen=True)
@@ -59,12 +60,12 @@ class SkillDefinition:
 
 
 ATTRIBUTES: tuple[AttributeDefinition, ...] = (
-    AttributeDefinition(Attribute.STRENGTH, "Strength", "Physical power."),
-    AttributeDefinition(Attribute.DEXTERITY, "Dexterity", "Speed and precision."),
-    AttributeDefinition(Attribute.VITALITY, "Vitality", "Physical resilience and health."),
-    AttributeDefinition(Attribute.INTELLIGENCE, "Intelligence", "Scientific knowledge."),
-    AttributeDefinition(Attribute.WISDOM, "Wisdom", "Magical knowledge."),
-    AttributeDefinition(Attribute.CHARISMA, "Charisma", "Likeability and influence."),
+    AttributeDefinition(Attribute.STRENGTH, "Strength", "Physical power.", "STR"),
+    AttributeDefinition(Attribute.DEXTERITY, "Dexterity", "Speed and precision.", "DEX"),
+    AttributeDefinition(Attribute.VITALITY, "Vitality", "Physical resilience and health.", "VIT"),
+    AttributeDefinition(Attribute.INTELLIGENCE, "Intelligence", "Scientific knowledge.", "INT"),
+    AttributeDefinition(Attribute.WISDOM, "Wisdom", "Magical knowledge.", "WIS"),
+    AttributeDefinition(Attribute.CHARISMA, "Charisma", "Likeability and influence.", "CHA"),
 )
 
 _A = Attribute
@@ -185,124 +186,3 @@ SKILL_KEYWORDS: Mapping[Skill, tuple[str, ...]] = MappingProxyType(
         Skill.ARCANA: ("magic", "spirit", "mind"),
     }
 )
-
-
-# --- Appearance -------------------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class AppearanceOption:
-    key: str
-    name: str
-    # Render hint for the portrait (hex color) when the option is a color.
-    color: str | None = None
-
-
-@dataclass(frozen=True)
-class AppearanceFeature:
-    key: str
-    name: str
-    options: tuple[AppearanceOption, ...]
-    default: str
-
-
-def _colors(*pairs: tuple[str, str, str | None]) -> tuple[AppearanceOption, ...]:
-    return tuple(AppearanceOption(key, name, color) for key, name, color in pairs)
-
-
-# Appearance format version: stored with each character. Adding options is compatible;
-# removing or renaming one requires a new version and a data migration.
-APPEARANCE_VERSION = 1
-
-APPEARANCE_FEATURES: tuple[AppearanceFeature, ...] = (
-    AppearanceFeature(
-        "build",
-        "Build",
-        (AppearanceOption("slim", "Slim"), AppearanceOption("broad", "Broad")),
-        default="slim",
-    ),
-    AppearanceFeature(
-        "skin_tone",
-        "Skin tone",
-        _colors(
-            ("porcelain", "Porcelain", SkinTone.PORCELAIN),
-            ("sand", "Sand", SkinTone.SAND),
-            ("honey", "Honey", SkinTone.HONEY),
-            ("bronze", "Bronze", SkinTone.BRONZE),
-            ("umber", "Umber", SkinTone.UMBER),
-            ("ebony", "Ebony", SkinTone.EBONY),
-        ),
-        default="sand",
-    ),
-    AppearanceFeature(
-        "hairstyle",
-        "Hairstyle",
-        (
-            AppearanceOption("short", "Short"),
-            AppearanceOption("long", "Long"),
-            AppearanceOption("curly", "Curly"),
-            AppearanceOption("ponytail", "Ponytail"),
-            AppearanceOption("mohawk", "Mohawk"),
-            AppearanceOption("bald", "Bald"),
-        ),
-        default="short",
-    ),
-    AppearanceFeature(
-        "hair_color",
-        "Hair color",
-        _colors(
-            ("black", "Black", HairColor.BLACK),
-            ("brown", "Brown", HairColor.BROWN),
-            ("auburn", "Auburn", HairColor.AUBURN),
-            ("blonde", "Blonde", HairColor.BLONDE),
-            ("silver", "Silver", HairColor.SILVER),
-            ("azure", "Azure", HairColor.AZURE),
-        ),
-        default="brown",
-    ),
-    AppearanceFeature(
-        "eye_color",
-        "Eye color",
-        _colors(
-            ("brown", "Brown", EyeColor.BROWN),
-            ("hazel", "Hazel", EyeColor.HAZEL),
-            ("green", "Green", EyeColor.GREEN),
-            ("blue", "Blue", EyeColor.BLUE),
-            ("gray", "Gray", EyeColor.GRAY),
-            ("violet", "Violet", EyeColor.VIOLET),
-        ),
-        default="brown",
-    ),
-    AppearanceFeature(
-        "outfit",
-        "Outfit",
-        _colors(
-            ("class", "Class colors", None),
-            ("tunic", "Traveler's tunic", OutfitColor.TUNIC),
-            ("robe", "Scholar's robe", OutfitColor.ROBE),
-            ("leather", "Leather jerkin", OutfitColor.LEATHER),
-            ("plate", "Plate armor", OutfitColor.PLATE),
-        ),
-        default="class",
-    ),
-    AppearanceFeature(
-        "accessory",
-        "Accessory",
-        (
-            AppearanceOption("none", "None"),
-            AppearanceOption("glasses", "Glasses"),
-            AppearanceOption("earring", "Earring"),
-            AppearanceOption("scar", "Scar"),
-            AppearanceOption("hood", "Hood"),
-        ),
-        default="none",
-    ),
-)
-
-APPEARANCE_FEATURE_MAP: Mapping[str, AppearanceFeature] = MappingProxyType(
-    {feature.key: feature for feature in APPEARANCE_FEATURES}
-)
-
-
-def default_appearance() -> dict[str, str]:
-    return {feature.key: feature.default for feature in APPEARANCE_FEATURES}

@@ -14,9 +14,9 @@ from django.db import transaction
 from rest_framework.exceptions import NotFound
 
 from apps.accounts.models import User
-from apps.progression.classes import CharacterClassDefinition
+from apps.progression.classes import CHARACTER_CLASSES, CharacterClass, CharacterClassDefinition
 from apps.progression.exceptions import ItemNotEquippableError
-from apps.progression.items import ITEM_DEFINITIONS
+from apps.progression.items import ITEM_DEFINITIONS, ITEMS
 from apps.progression.models import Character, InventoryItem, ItemSource
 
 
@@ -50,7 +50,30 @@ def add_items(
 
 def grant_starting_kit(character: Character, class_definition: CharacterClassDefinition) -> None:
     """The class's starting items, equipped into their slots."""
-    for item in add_items(character, class_definition.starting_items, ItemSource.STARTING_KIT):
+    _equip_into_empty_slots(
+        character, add_items(character, class_definition.starting_items, ItemSource.STARTING_KIT)
+    )
+
+
+def grant_missing_class_outfit(character: Character) -> list[InventoryItem]:
+    """Give a character created before its class outfit existed the pieces it lacks.
+
+    Idempotent: items it already owns are skipped. A piece goes into its slot only when
+    that slot is empty, so the player's own equipment is never displaced. Progression is
+    untouched. Caller holds the character lock (see the backfill_class_outfits command).
+    """
+    outfit_set = CHARACTER_CLASSES[CharacterClass(character.character_class)].outfit_set
+    outfit = [item.key for item in ITEMS if item.item_set == outfit_set]
+    owned = set(character.inventory.filter(item_key__in=outfit).values_list("item_key", flat=True))
+    granted = add_items(
+        character, [key for key in outfit if key not in owned], ItemSource.STARTING_KIT
+    )
+    _equip_into_empty_slots(character, granted)
+    return granted
+
+
+def _equip_into_empty_slots(character: Character, items: Iterable[InventoryItem]) -> None:
+    for item in items:
         slot = ITEM_DEFINITIONS[item.item_key].slot
         if slot is not None and not character.inventory.filter(equipped_slot=slot).exists():
             item.equipped_slot = slot

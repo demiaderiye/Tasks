@@ -1,7 +1,7 @@
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 
 import { userFacingMessage } from '@/api/errors';
-import { colors, spacing } from '@/constants/theme';
+import { colors, fontSizes, fontWeights, spacing } from '@/constants/theme';
 
 import { Button } from './Button';
 
@@ -38,7 +38,12 @@ const styles = StyleSheet.create({
     padding: spacing.xl,
     gap: spacing.sm,
   },
-  title: { color: colors.text, fontSize: 17, fontWeight: '600', textAlign: 'center' },
+  title: {
+    color: colors.text,
+    fontSize: fontSizes.xl,
+    fontWeight: fontWeights.semibold,
+    textAlign: 'center',
+  },
   message: { color: colors.textMuted, textAlign: 'center' },
   errorText: { color: colors.danger, textAlign: 'center' },
 });

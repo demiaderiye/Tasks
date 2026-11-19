@@ -279,9 +279,9 @@ from effective attributes (§8) and are never stored. Classes' `primary_attribut
 ## 8. Phase 3 — attributes, skills, classes, items, streaks, chests
 
 **Content is code, state is data.** Catalogs live in typed modules: `catalog.py`
-(attributes, skills, appearance options, category keywords), `classes.py` and `items.py`
-(items, rarities, slots, weapon categories, chests). Their colors (skin, hair, eyes,
-outfits, class themes, rarities) are named in `palette.py`, so content modules hold no
+(attributes, skills, category keywords), `classes.py` and `items.py`
+(items, outfit item sets, rarities, slots, weapon categories, chests). Their colors
+(class themes, rarities) are named in `palette.py`, so content modules hold no
 hex literals; the mobile app's own colors are all in `constants/theme.ts`. Rows store only keys, and
 DB check constraints keep keys in the catalog. `/characters/catalog/` serves all of it,
 so the client never hardcodes balance or content.
@@ -299,21 +299,21 @@ is stored, so equipping or unequipping can never corrupt a base value.
 
 **Classes.** Fighter, Ranger, Rogue, Mage, Summoner and Monk. Each has two primary
 attributes, starting attributes totalling 30, proficient skills, preferred weapon
-categories, a starting kit, a combat role and a theme color. The starting kit is
-granted inside the creation transaction.
+categories, a starting kit (its gear plus its outfit set, §10), a combat role and a
+theme color. The starting kit is granted and equipped inside the creation transaction.
 
-**Appearance.** Appearance is a versioned JSON of feature → option keys
-(`APPEARANCE_VERSION`). It is validated against the catalog on create and
-`PATCH /characters/me/appearance/`. It is cosmetic only and never touches progression.
-Adding options is compatible; removing or renaming one needs a new version and a data
-migration. The mobile portrait is a **layered placeholder made of plain Views**, one layer
-per feature. No art assets exist yet; drawn layers can replace them later without
-changing stored data.
+**Appearance.** Characters are drawn with the bundled chibi art (§10). Appearance is
+a versioned JSON (version 2) with one art option per layer plus a shared hair color,
+validated on create and `PATCH /characters/me/appearance/`. It is cosmetic only and
+never touches progression or equipment; outfits are equipped items drawn over it. (Version 1 was a placeholder portrait made of Views; migration
+0008 mapped it onto the art.)
 
 **Inventory and equipment.** `InventoryItem` is one row per owned equipment piece. Each
 stackable item has one stack row, capped at `max_stack`. Equipping locks the character,
-checks that the item has a slot, and moves any current occupant of that slot out in the
-same transaction. A partial unique index (one item per slot) is the database guarantee.
+checks that the item has a slot and is owned by this character, and moves any current
+occupant of that slot out in the same transaction. A partial unique index (one item per
+slot) is the database guarantee. Slots: main hand, off hand, head, chest, hands, waist,
+legs, feet, back, accessory.
 
 **Streaks** (`streak_rules.py` is pure; `streaks.py` reads data):
 - *Task streak:* consecutive **scheduled instances** of one recurring task completed, not
@@ -409,3 +409,145 @@ bonus, equipment, chests and allocation.
   a balance constraint. Codes need a server-side redemption table with single-use
   constraints. Neither may buy randomized rewards with anything but earned currency
   without a separate design review (§8).
+
+## 10. Character art and appearance
+
+**The art.** `mobile/assets/characters/` holds an illustrated chibi pack: every PNG is
+444×700 8-bit RGBA on **one shared canvas**, so layers stack at the same origin with no
+offsets and the renderer scales the whole stack as one box.
+- `base_set/` (551 files, moved from `mobile/character_assets/` on 2026-11-14 with every
+  file hash-verified; option ids are file names, so saved appearances kept their ids):
+  the customizable layers.
+- Nine outfit sets (70 files): `knight_set`, `ranger_set`, `rogue_set`, `mage_set`,
+  `summoner_set`, `monk_set` (class starting outfits) and `elven_guard_set`,
+  `high_knight_set`, `mountain_guard_set` (found only in chests).
+
+**Base set audit (2026-11-13/14), what the files mean:**
+- `body/1..29`: complete bodies, one shape in 29 skin tones, plus `elf`, `female_buff`
+  and `male_buff` (same silhouette; the elf adds ear pixels). Every garment fits every
+  body. The other named files (`arm_left`, `head`, `full`, ...) are recoloring masks:
+  unused.
+- `hair`, `hair_back`, `bangs`, `hair_bonus`: colored art in `COLOR/` as `<style>.png`
+  plus `<style>b..h.png`. The letters are the same 8 colors in all four folders (dark
+  brown, ginger, red, light brown, blonde, black, white, gray), so **hair color is one
+  shared choice**. The top-level files are uncolored masters: unused.
+- `top/colors`, `bottom/color`, `dress/COLORS`, `gloves/COLOR`, `shoes/COLOR`: finished
+  colored garments. Their numbers do **not** match the uncolored top-level masters, so
+  each colored file is its own option; the masters are unused.
+- `PUPILS` (16 eye colors), `EYELASHES` (5 eye shapes), `EYEBROWS` (5), `MOUTH` (20),
+  `BEARD` (5, one brown, independent of hair color): `<n>.png` overlays.
+- Folder casing is mixed (`MOUTH`, `body`, `COLOR`, `colors`); handled case-insensitively.
+
+**Outfit set audit (2026-11-14).** Sets are drawn piece by piece; several PNGs often form
+one item (left + right gloves, cape back + collar, undershirt + breastplate + gorget +
+pauldrons). Findings: `gloves_b.png` (elven guard) is `gloves.png` plus 84 pixels that
+close a forearm gap, so it is a corrected copy (registered) and `gloves.png` is unused;
+some files are byte-identical across sets (monk tops = mountain guard tops, monk bottom
+= summoner bottom, high knight undershirts = elven underwear tops) and are kept per set;
+misspelled file names (`sholder`, `underware`) are kept, with correctly spelled ids.
+
+**Figure cuts.** Some garments come in a fitted (`_f`/`female`) and a straight
+(`_m`/`male`) cut that differ only in chest shading. The body picks the cut
+automatically: `female_buff` → fitted, `male_buff` → straight, the numbered bodies and
+the elf (flat, neutral chest) → straight. The generator requires both cuts whenever a
+piece has cuts, so no body/garment combination can render broken art.
+
+**Layer positions (bottom → top)**, one central order chosen by composing all base layers
+and all nine sets: back (capes) → hair_back → body → pupils → eyelashes → eyebrows →
+beard → mouth → underwear → shoes → dress → bottom → shins → top → hips → belt → torso →
+sleeves → bracers → weapon → gloves → pauldrons → collar → mantle → neck → hair_bonus →
+hair → bangs. Capes hang behind the back hair; under-suits and shoes sit under trouser
+hems; shin guards over trousers and boots; belts and hip armor over the top's hem; coats
+and breastplates over belts; a held sword under the gauntlet fingers that grip it;
+collars and cape fronts over pauldrons; front hair over everything. Base layers
+(those with a base-set folder) are what players customize; the other positions are
+filled only by equipment, and equipment may also fill or hide the clothing layers (top,
+bottom, dress, gloves, shoes).
+
+**Compatibility rules (from the art):** one hair color for all hair layers (structural:
+a single `hair_color` field); a dress replaces the top, and the bottom too unless it is a
+bodysuit (`dress` 3 and 4). Required layers: body, pupils, eyelashes, mouth; every other
+layer may be empty.
+
+**One source, two outputs.** `mobile/scripts/character-art.config.mjs` describes the art
+(positions, hair colors, figure cuts, defaults, and every outfit piece: id
+`<set>.<piece>`, position, file(s)); `mobile/scripts/generate-character-assets.mjs`
+(`npm run generate:character-assets`) scans the folders, validates every PNG header
+(shared canvas, RGBA), fails on duplicates, missing colors, missing cuts, unknown
+positions, or any outfit PNG that is neither used by a piece nor listed as unused, and
+writes:
+- `mobile/src/features/character/assets/generatedAssetRegistry.ts`: static `require()`s
+  (Metro needs static paths) for base options and outfit pieces, the render order, base
+  layers, figure cuts, hair colors, bodysuits and the default look;
+- `backend/apps/progression/appearance_assets.py`: base option lists, the render order
+  and piece → position for server validation.
+`--check` fails when either output is stale (run by the mobile tests). The registry
+describes art only; ownership, odds and stats live in `items.py`.
+Adding a set: drop its PNGs in a new folder, list its pieces in the config, regenerate,
+then define items that use the pieces. The renderer needs no change.
+
+**Server.** `appearance.py` validates base appearances against the manifest (unknown
+layer, unknown option, empty required layer, dress clash → 400 `invalid_appearance`).
+Only base-set options are accepted, so editing the look can never put on (or unlock)
+outfit art. Stored as JSON on `Character` (never a column per layer). Partial PATCHes
+change only the layers they name.
+
+**Outfits are equipment.** Every outfit item is an ordinary `ItemDefinition` whose
+`appearance` maps positions to pieces (or `null` to hide a base clothing layer, e.g. the
+High Knight legguards hide the base bottom) and whose `item_set` groups it
+(`ITEM_SETS`). Ownership is an `InventoryItem` like any other gear: equipping requires an
+owned row (server-checked), one item per slot. New slots: hands, waist, back.
+- **Class outfits.** Each class has an `outfit_set` and its `starting_items` include
+  every item of that set; `grant_starting_kit` grants and equips them inside the
+  creation transaction (idempotent through the creation id and the one-active-character
+  index). They carry no stats, except the Ranger's Boots and Rogue's Trousers, which
+  replaced Leather Boots/Leggings in those kits and took over their +1 Dexterity, so
+  every class's starting power is unchanged. Migration 0010 granted the outfit to
+  characters created earlier: items already owned are skipped and pieces go only into
+  empty slots (the player's equipped choices are never displaced).
+- **Guard sets** (Elven Guard and Mountain Guard rare, High Knight epic) are never
+  granted on creation; they sit in the Iron (rare sets) and Golden (all three) chest
+  pools, one weight per piece (`_set_rewards`, chest version 2). The existing chest
+  workflow rolls, charges once and grants idempotently; odds are published as before.
+  The art adds no stats to these pieces.
+
+**Client.** One renderer, `CharacterRenderer`, used by creation, editing, the Hero page,
+the inventory preview and every thumbnail. It draws `renderedLayers(look)`: for each
+position in the central order, one image per piece file (so multipart pieces are just
+more images), in a canvas-sized box with explicit sizes, framing a region by offsetting
+that box in a clipping view, so layers can never drift apart. `appearance.ts` (pure)
+sanitizes any server or cached appearance (unknown or outdated choices fall back to the
+default look, clashes are dropped), applies choices with the same compatibility rules,
+and applies equipment with `withEquipment`: hides first, then fills, so one item hiding a
+base layer never removes another item's art; overrides this release cannot draw are
+ignored. The saved appearance is never changed by equipment, so unequipping restores the
+player's own clothes.
+`CharacterCustomizer` = live preview (dressed in the equipped items, or a class's
+starting outfit during creation; clothing tabs show the bare base garments) + category
+chips + windowed thumbnail lists (`AssetSelector`, a horizontal `FlatList` mounting
+about six thumbnails at a time).
+
+**Equipment screen** (`app/character/inventory.tsx`, logic in `equipment.ts`). A fixed
+layout: the character (about a quarter of the window height, never cropped) pinned beside
+its bonuses ("+1 STR", abbreviations from the catalog), the filters, and a virtualized
+tile grid that is the only scrolling part. Tiles show each item's own art: the item's
+pieces drawn alone by `CharacterRenderer`, framed around their measured pixel bounds (the
+generator decodes each outfit PNG with Node's zlib), or the catalog's category icon when
+an item has no art. Tiles are owned rows plus equippable items a chest can give but the
+hero does not own (locked). Selecting a tile tries it on in place of its slot's item and
+shows the bonus change; "Preview <set>" tries the whole outfit set on; Reset or Close
+restores the equipped look. Only owned items offer Equip/Unequip, which the server
+re-checks. Filters (category, ownership, equipped state, slot, rarity, set, "suits my
+class" = preferred weapons and not another class's outfit) combine and all come from the
+catalog. Full screen opens a modal viewer (Android back closes it; zoom toggles 2x with
+panning, as the app has no gesture library). Bonuses shown are sums of catalog modifiers,
+for display only.
+
+**Offline.** The art is bundled, and the sheet, inventory and catalog are cached, so
+the Hero page, previews and the collection draw without a network. Equipping, saving the
+look and opening chests need the server; nothing is granted locally.
+
+**Licensing.** The art contains no license, readme or attribution file (neither the
+base set nor the outfit sets), and its creator and source URL are not recorded in the
+repository. Redistribution rights are unknown: confirm the license and add the required
+attribution before any public release (see docs/development.md).

@@ -10,15 +10,15 @@ import { FormTextField } from '@/components/FormTextField';
 import { TextField } from '@/components/TextField';
 import {
   DIFFICULTY_LABELS,
-  DIFFICULTY_MAX,
-  DIFFICULTY_MIN,
+  TASK_DIFFICULTY_MAX,
+  TASK_DIFFICULTY_MIN,
   FREQUENCY_LABELS,
   MAX_REMINDER_REPEATS,
   PRIORITY_LABELS,
   REMINDER_REPEAT_OPTIONS,
   WEEKDAY_SHORT_LABELS,
 } from '@/constants/tasks';
-import { colors, spacing } from '@/constants/theme';
+import { colors, fontSizes, fontWeights, spacing } from '@/constants/theme';
 
 import { taskFormSchema, type TaskFormValues } from '../taskDraft';
 
@@ -37,8 +37,8 @@ const priorityOptions = ([1, 2, 3, 4] as const).map((value) => ({
   label: PRIORITY_LABELS[value],
 }));
 const difficultyOptions = Array.from(
-  { length: DIFFICULTY_MAX - DIFFICULTY_MIN + 1 },
-  (_, index) => DIFFICULTY_MIN + index,
+  { length: TASK_DIFFICULTY_MAX - TASK_DIFFICULTY_MIN + 1 },
+  (_, index) => TASK_DIFFICULTY_MIN + index,
 ).map((value) => ({ value, label: `${value} · ${DIFFICULTY_LABELS[value] ?? ''}` }));
 const frequencyOptions = (['daily', 'weekly', 'monthly'] as const).map((value) => ({
   value,
@@ -283,8 +283,13 @@ function DateField({
 
 const styles = StyleSheet.create({
   form: { gap: spacing.lg },
-  section: { color: colors.text, fontSize: 17, fontWeight: '700', marginTop: spacing.sm },
-  hint: { color: colors.textMuted, fontSize: 13 },
+  section: {
+    color: colors.text,
+    fontSize: fontSizes.xl,
+    fontWeight: fontWeights.bold,
+    marginTop: spacing.sm,
+  },
+  hint: { color: colors.textMuted, fontSize: fontSizes.sm },
   switchRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  switchLabel: { color: colors.text, fontWeight: '600', flex: 1 },
+  switchLabel: { color: colors.text, fontWeight: fontWeights.semibold, flex: 1 },
 });

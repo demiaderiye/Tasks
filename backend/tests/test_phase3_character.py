@@ -7,12 +7,13 @@ import pytest
 from django.db import IntegrityError, transaction
 from django.urls import reverse
 
-from apps.progression.catalog import default_appearance
+from apps.progression.appearance import default_appearance
+from apps.progression.chests import ChestPurchase, open_chest
 from apps.progression.classes import CHARACTER_CLASSES, CharacterClass
 from apps.progression.config import RULESET_V2
 from apps.progression.exceptions import RewardAlreadySpentError
 from apps.progression.inventory import add_items
-from apps.progression.items import CHEST_DEFINITIONS, ITEM_DEFINITIONS
+from apps.progression.items import CHEST_DEFINITIONS, ITEM_DEFINITIONS, ITEMS
 from apps.progression.models import (
     Character,
     ChestOpening,
@@ -49,6 +50,28 @@ def give_gold(character: Character, gold: int) -> None:
     Character.objects.filter(pk=character.pk).update(gold=gold)
 
 
+FIGHTER_KIT = {
+    "iron_sword",
+    "wooden_shield",
+    "knight_armor",
+    "knight_breeches",
+    "knight_tasset_belt",
+    "knight_sabatons",
+}
+GUARD_SETS = {"elven_guard", "mountain_guard", "high_knight"}
+
+
+class FixedRoll:
+    """Stands in for the chest RNG: every roll returns the given item."""
+
+    def __init__(self, item_key: str) -> None:
+        self.item_key = item_key
+
+    def choices(self, keys, weights, k):
+        assert self.item_key in keys  # only items the chest can really give
+        return [self.item_key] * k
+
+
 def complete_one_time(user, difficulty=3):
     task = make_task(user, difficulty=difficulty, due_date=TODAY)
     return complete_occurrence(user, CompletionRequest(occurrence_key(task, TODAY)))
@@ -70,28 +93,118 @@ class TestCharacterCreation:
         )
         assert equipped == set(CHARACTER_CLASSES[CharacterClass(character_class)].starting_items)
 
-    def test_appearance_is_validated_and_defaults_fill_the_rest(self, auth_client):
+    @pytest.mark.parametrize(
+        ("character_class", "outfit"),
+        [
+            (
+                "fighter",
+                {"knight_armor", "knight_breeches", "knight_tasset_belt", "knight_sabatons"},
+            ),
+            ("ranger", {"ranger_jerkin", "ranger_trousers", "ranger_boots", "ranger_scarf"}),
+            ("rogue", {"rogue_coat", "rogue_trousers", "rogue_boots", "rogue_cape"}),
+            ("mage", {"mage_coat", "mage_sash", "mage_trousers", "mage_boots", "mage_cape"}),
+            (
+                "summoner",
+                {
+                    "summoner_tunic",
+                    "summoner_trousers",
+                    "summoner_boots",
+                    "summoner_gloves",
+                    "summoner_mantle",
+                },
+            ),
+            ("monk", {"monk_wrap_top", "monk_trousers"}),
+        ],
+    )
+    def test_every_class_wears_its_own_starting_outfit_and_no_other(
+        self, auth_client, character_class, outfit
+    ):
+        auth_client.post(CREATE_URL, {"name": "Lyra", "character_class": character_class})
+
+        owned = list(Character.objects.get().inventory.values_list("item_key", "equipped_slot"))
+        sets = {ITEM_DEFINITIONS[key].item_set for key, _ in owned} - {None}
+        assert outfit <= {key for key, slot in owned if slot}
+        assert len(sets) == 1  # its own outfit set only: no other class's, no guard set
+
+    def test_a_retried_creation_grants_the_outfit_only_once(self, auth_client):
+        payload = {"id": str(uuid.uuid4()), "name": "Lyra", "character_class": "fighter"}
+
+        first = auth_client.post(CREATE_URL, payload)
+        retry = auth_client.post(CREATE_URL, payload)
+
+        assert (first.status_code, retry.status_code) == (201, 200)
+        keys = list(InventoryItem.objects.values_list("item_key", flat=True))
+        assert sorted(keys) == sorted(FIGHTER_KIT)
+
+    def test_appearance_choices_override_the_default_look(self, auth_client):
         response = auth_client.post(
             CREATE_URL,
-            {"name": "Lyra", "character_class": "mage", "appearance": {"hairstyle": "curly"}},
+            {
+                "name": "Lyra",
+                "character_class": "mage",
+                "appearance": {"hair": "7", "hair_color": "blonde", "bangs": "9"},
+            },
             format="json",
         )
 
         assert response.status_code == 201
-        assert response.json()["appearance"] == {**default_appearance(), "hairstyle": "curly"}
+        assert response.json()["appearance"] == {
+            **default_appearance(),
+            "hair": "7",
+            "hair_color": "blonde",
+            "bangs": "9",
+        }
+        assert response.json()["appearance_version"] == 2
+
+    def test_the_class_outfit_is_equipment_not_part_of_the_saved_look(self, auth_client):
+        auth_client.post(CREATE_URL, {"name": "Lyra", "character_class": "mage"}, format="json")
+
+        assert Character.objects.get().appearance == default_appearance()
 
     @pytest.mark.parametrize(
-        "appearance", [{"hairstyle": "spiky"}, {"tattoo": "dragon"}, {"skin_tone": ""}]
+        ("appearance", "error_field"),
+        [
+            ({"hair": "99"}, "hair"),  # unknown option
+            ({"tattoo": "1"}, "tattoo"),  # unknown layer
+            ({"hair_color": "blue"}, "hair_color"),
+            ({"body": None}, "body"),  # required layer
+            ({"dress": "5", "top": "1"}, "top"),  # a gown replaces the top...
+            ({"dress": "5", "bottom": "1", "top": None}, "bottom"),  # ...and the bottom
+        ],
     )
-    def test_invalid_appearance_is_rejected(self, auth_client, appearance):
+    def test_invalid_appearance_is_rejected(self, auth_client, appearance, error_field):
         response = auth_client.post(
             CREATE_URL,
-            {"name": "Lyra", "character_class": "mage", "appearance": appearance},
+            {"name": "Lyra", "character_class": "fighter", "appearance": appearance},
             format="json",
         )
 
         assert response.status_code == 400
-        assert response.json()["error"]["code"] in {"invalid_appearance", "validation_error"}
+        assert response.json()["error"]["code"] == "invalid_appearance"
+        assert error_field in response.json()["error"]["details"]
+        assert not Character.objects.exists()
+
+    def test_a_bodysuit_can_be_worn_with_a_bottom(self, auth_client):
+        response = auth_client.post(
+            CREATE_URL,
+            {
+                "name": "Lyra",
+                "character_class": "fighter",
+                "appearance": {"dress": "3", "top": None, "bottom": "7"},
+            },
+            format="json",
+        )
+
+        assert response.status_code == 201
+
+    def test_non_string_appearance_values_are_rejected(self, auth_client):
+        response = auth_client.post(
+            CREATE_URL,
+            {"name": "Lyra", "character_class": "mage", "appearance": {"hair": ["7"]}},
+            format="json",
+        )
+
+        assert response.status_code == 400
         assert not Character.objects.exists()
 
     def test_sheet_reports_base_bonus_and_effective_attributes(self, auth_client, user):
@@ -118,25 +231,74 @@ class TestAppearanceEditing:
         before = auth_client.get(ME_URL).json()
 
         response = auth_client.patch(
-            APPEARANCE_URL, {"appearance": {"hair_color": "silver"}}, format="json"
+            APPEARANCE_URL, {"appearance": {"hair_color": "gray", "beard": "2"}}, format="json"
         )
 
         after = response.json()
         assert response.status_code == 200
-        assert after["appearance"]["hair_color"] == "silver"
+        assert after["appearance"] == {**before["appearance"], "hair_color": "gray", "beard": "2"}
         for field in ("character_class", "progress", "gold", "attributes", "skills"):
             assert after[field] == before[field]
-        assert InventoryItem.objects.filter(character=character).count() == 2
+        assert InventoryItem.objects.filter(character=character).count() == len(FIGHTER_KIT)
 
     def test_invalid_option_is_rejected(self, auth_client, user):
         make_character(user)
 
         response = auth_client.patch(
-            APPEARANCE_URL, {"appearance": {"eye_color": "red"}}, format="json"
+            APPEARANCE_URL, {"appearance": {"pupils": "99"}}, format="json"
         )
 
         assert response.status_code == 400
-        assert response.json()["error"]["details"] == {"eye_color": "Unknown option for Eye color."}
+        assert response.json()["error"]["details"] == {"pupils": "Unknown pupils option."}
+        assert Character.objects.get().appearance == default_appearance()
+
+    def test_outfit_art_cannot_be_put_on_by_editing_the_look(self, auth_client, user):
+        make_character(user)
+
+        response = auth_client.patch(
+            APPEARANCE_URL,
+            {"appearance": {"top": "high_knight.undershirt", "weapon": "high_knight.sword"}},
+            format="json",
+        )
+
+        assert response.status_code == 400
+        assert set(response.json()["error"]["details"]) == {"top", "weapon"}
+        assert not InventoryItem.objects.filter(item_key__startswith="high_knight").exists()
+
+    def test_editing_the_look_keeps_equipment(self, auth_client, user):
+        character = make_character(user)
+        equipped = set(character.inventory.exclude(equipped_slot="").values_list("pk", flat=True))
+
+        auth_client.patch(APPEARANCE_URL, {"appearance": {"top": None}}, format="json")
+
+        after = set(character.inventory.exclude(equipped_slot="").values_list("pk", flat=True))
+        assert after == equipped
+
+    def test_choosing_a_dress_needs_the_top_removed_in_the_same_request(self, auth_client, user):
+        make_character(user)  # default look: top + bottom
+
+        rejected = auth_client.patch(APPEARANCE_URL, {"appearance": {"dress": "5"}}, format="json")
+        accepted = auth_client.patch(
+            APPEARANCE_URL,
+            {"appearance": {"dress": "5", "top": None, "bottom": None}},
+            format="json",
+        )
+
+        assert rejected.status_code == 400
+        assert set(rejected.json()["error"]["details"]) == {"top", "bottom"}
+        assert accepted.status_code == 200
+        assert accepted.json()["appearance"]["dress"] == "5"
+
+    def test_edits_only_the_requesting_users_character(self, auth_client, user, other_user):
+        mine = make_character(user)
+        theirs = make_character(other_user)
+
+        auth_client.patch(APPEARANCE_URL, {"appearance": {"beard": "1"}}, format="json")
+
+        mine.refresh_from_db()
+        theirs.refresh_from_db()
+        assert mine.appearance["beard"] == "1"
+        assert theirs.appearance["beard"] is None
 
     def test_requires_a_character(self, auth_client):
         response = auth_client.patch(APPEARANCE_URL, {"appearance": {}}, format="json")
@@ -199,8 +361,38 @@ class TestEquipment:
 
         results = auth_client.get(INVENTORY_URL).json()["results"]
 
-        assert {row["item_key"] for row in results} == {"iron_sword", "wooden_shield"}
+        assert {row["item_key"] for row in results} == FIGHTER_KIT
         assert all(row["equipped_slot"] for row in results)
+
+    def test_guard_equipment_is_not_owned_at_the_start(self, character):
+        assert not character.inventory.filter(
+            item_key__in=[item.key for item in ITEMS if item.item_set in GUARD_SETS]
+        ).exists()
+
+    def test_unowned_guard_equipment_cannot_be_equipped(self, auth_client, other_user, character):
+        theirs = make_character(other_user, name="Other")
+        (cuirass,) = add_items(theirs, ["high_knight_cuirass"], ItemSource.CHEST)
+
+        response = auth_client.post(equip_url(cuirass))
+
+        assert response.status_code == 404
+        assert InventoryItem.objects.get(pk=cuirass.pk).equipped_slot == ""
+        assert self.owned(character, "knight_armor").equipped_slot == "chest"
+
+    def test_equipping_an_outfit_piece_swaps_the_slot_and_unequipping_frees_it(
+        self, auth_client, character
+    ):
+        (coat,) = add_items(character, ["elven_guard_coat"], ItemSource.CHEST)
+
+        auth_client.post(equip_url(coat))
+        assert self.owned(character, "knight_armor").equipped_slot == ""
+        assert InventoryItem.objects.get(pk=coat.pk).equipped_slot == "chest"
+
+        auth_client.post(unequip_url(coat))
+        assert not character.inventory.filter(equipped_slot="chest").exists()
+        # The saved look never changed: unequipping shows the base clothes again.
+        character.refresh_from_db()
+        assert character.appearance == default_appearance()
 
 
 class TestChests:
@@ -297,6 +489,36 @@ class TestChests:
 
         with pytest.raises(RewardAlreadySpentError):
             reopen_occurrence(user, key)
+
+    def test_a_chest_unlocks_guard_equipment_once_per_opening(self, user, character):
+        give_gold(character, 750)
+        purchase = ChestPurchase(uuid.uuid4(), "golden_chest")
+
+        first = open_chest(user, purchase, rng=FixedRoll("high_knight_sword"))
+        retry = open_chest(user, purchase, rng=FixedRoll("high_knight_sword"))
+
+        assert (first.created, retry.created) == (True, False)
+        assert character.inventory.filter(item_key="high_knight_sword", source="chest").count() == 1
+        character.refresh_from_db()
+        assert character.gold == 0  # charged once
+        assert RewardGrant.objects.filter(kind=RewardKind.SPEND).count() == 1
+
+    def test_unlocked_guard_equipment_can_be_equipped(self, auth_client, user, character):
+        give_gold(character, 300)
+        open_chest(user, ChestPurchase(uuid.uuid4(), "iron_chest"), FixedRoll("elven_guard_cape"))
+        cape = character.inventory.get(item_key="elven_guard_cape")
+
+        response = auth_client.post(equip_url(cape))
+
+        assert response.status_code == 200
+        assert InventoryItem.objects.get(pk=cape.pk).equipped_slot == "back"
+
+    def test_catalog_lists_item_sets_with_their_class(self, auth_client, character):
+        item_sets = auth_client.get(reverse("character-catalog")).json()["item_sets"]
+
+        owners = {item_set["key"]: item_set["character_class"] for item_set in item_sets}
+        assert owners["knight"] == "fighter"
+        assert owners["high_knight"] is None
 
     def test_items_in_the_catalog_exist(self):
         for chest in CHEST_DEFINITIONS.values():

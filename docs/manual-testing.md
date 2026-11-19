@@ -148,9 +148,10 @@ Each item below was checked on the Android emulator on 2026-11-12 unless marked
 
 ### Phase 3 — classes, items, streaks, chests
 
-- [x] Create a hero: class details (role, primary attributes, proficient skills, starting
-  gear) and the appearance editor with live portrait preview.
-- [x] Hero tab: portrait, effective attributes with "(+N gear)", proficient skills, daily
+- [ ] Create a hero: class details (role, primary attributes, proficient skills, starting
+  gear); picking a class dresses the preview in its outfit; customizing then creating keeps
+  the look.
+- [x] Hero tab: full-body chibi character, effective attributes with "(+N gear)", proficient skills, daily
   streak card, links to Skills / Inventory / Chests / Appearance / Reward history.
 - [x] All skills: 15 skills grouped by attribute with values.
 - [x] Inventory: equip and unequip; a second item for an occupied slot replaces the first.
@@ -167,6 +168,50 @@ Each item below was checked on the Android emulator on 2026-11-12 unless marked
 - [ ] Return bonus: with no completions for 7+ days, the next completion shows the
   welcome-back banner and ×1.5 gold on the next 3 tasks (backend-tested only).
 - [x] Reward history labels chest purchases and milestones.
+
+### Chibi character art
+
+- [x] Hero page draws the saved character full-body, layers aligned.
+- [x] Customize appearance: every category shows thumbnails in context; tapping one
+  updates the preview at once; Save is disabled until something changes.
+- [x] Choosing a gown removes the top and bottom; saving persists (server + Hero page);
+  XP, gold and attributes unchanged.
+- [ ] A bodysuit (Dress 3 or 4) keeps the bottom.
+- [ ] Hair color changes all hair layers together; "No hair" / "No beard" remove layers.
+- [ ] Undo changes restores the saved look; Cancel leaves without saving.
+- [ ] Equip Leather Boots (from a chest): the Hero page shows the brown boots; unequip
+  restores the chosen shoes.
+- [ ] Airplane mode, restart the app: the Hero page still draws the character.
+
+### Equipment screen
+
+- [x] Tiles show each item's own art (multipart pieces together), category icons for
+  items without art, check badges on equipped items and locks on locked ones.
+- [x] The character stays pinned beside "Equipped +2 WIS" while the grid scrolls.
+- [x] Selecting a locked High Knight piece previews it ("Locked · found in Golden
+  Chest", no Equip); "Preview High Knight" shows the whole set with "Change: -2 WIS".
+- [x] Full screen shows the large character; Android back closes it and keeps the preview.
+- [x] Filters: Locked narrows the grid; Reset filters restores it.
+- [x] Equip Padded Tunic → 200, bonuses "+1 VIT, +2 WIS"; equip Mage's Coat back → 200.
+- [ ] Small phone (e.g. 5" emulator) and airplane mode.
+
+### Class outfits and guard sets
+
+- [x] Existing character after migration 0010 (Ari, mage): the Hero page shows the mage
+  cape, sash, trousers and boots aligned over the base top; XP 300 and gold 40 unchanged;
+  the Mage's Coat waits in the inventory because the Padded Tunic keeps the chest slot.
+- [x] Customize appearance: clothing tabs show the base clothes without the outfit and
+  say why; Save stays disabled until something changes.
+- [ ] Create a hero of each class: picking the class dresses the preview in its outfit
+  at once; after creation the Hero page shows the same outfit.
+- [ ] Inventory: Preview a locked High Knight piece (marked locked, Epic, "found in
+  Golden Chest"): the preview shows it; no Equip button; Stop preview restores the look.
+- [ ] Open chests until a guard piece drops: it appears as owned, Equip puts it on the
+  Hero page, Unequip restores the base clothes underneath.
+- [ ] Bodies: Athletic (fitted) and Muscular / numbered bodies (straight cut) wear the
+  Monk or Mountain Guard top without misalignment.
+- [ ] Airplane mode: the inventory preview and collection still render; Equip is
+  unavailable.
 
 ### Accessibility
 - [ ] **Untested:** turn on TalkBack and go through Today and a task form. Every control

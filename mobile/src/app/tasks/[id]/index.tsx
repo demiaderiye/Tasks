@@ -6,7 +6,7 @@ import { confirmAction } from '@/components/confirmAction';
 import { EmptyState, LoadingState } from '@/components/StatusViews';
 import { Screen } from '@/components/Screen';
 import { DIFFICULTY_LABELS, PRIORITY_LABELS } from '@/constants/tasks';
-import { colors, radius, spacing, typography } from '@/constants/theme';
+import { borderWidths, colors, radius, spacing, typography } from '@/constants/theme';
 import { useCategories } from '@/features/categories/hooks';
 import { StreakCard } from '@/features/character/components/StreakCard';
 import { useCharacter, useStreaks } from '@/features/character/hooks';
@@ -162,7 +162,7 @@ const styles = StyleSheet.create({
   card: {
     backgroundColor: colors.surface,
     borderRadius: radius.lg,
-    borderWidth: 1,
+    borderWidth: borderWidths.thin,
     borderColor: colors.border,
     padding: spacing.lg,
     gap: spacing.sm,

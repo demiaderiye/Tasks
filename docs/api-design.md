@@ -125,7 +125,8 @@ All values are computed by the server; clients only display them.
 ```json
 {
   "id": "uuid", "name": "Aria", "character_class": "mage", "ruleset_version": 2,
-  "appearance": {"hairstyle": "ponytail", "...": "..."}, "appearance_version": 1,
+  "appearance": {"body": "16", "hair": "1", "hair_color": "dark_brown", "dress": null, "...": "..."},
+  "appearance_version": 2,
   "progress": {"level": 2, "total_xp": 150, "xp_into_level": 50,
                "xp_required_for_next_level": 282, "is_max_level": false},
   "gold": 70, "unspent_attribute_points": 3,
@@ -160,11 +161,11 @@ appear as `kind: "spend"`, `source_type: "chest_opening"` with negative gold.
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/characters/catalog/` | Classes, attributes, skills (with governing `attribute`), appearance features, items, rarities, slots, chests **with odds** (`weight`, `chance_percent`), streak milestones, return-bonus rules. |
-| POST | `/characters/` | Now accepts `appearance` (validated; defaults per feature). Grants the class starting kit. |
-| PATCH | `/characters/me/appearance/` | `{"appearance": {...}}` → sheet. Cosmetic only. 400 `invalid_appearance`. |
+| GET | `/characters/catalog/` | Classes (with `starting_items`, including the class outfit), attributes (with `abbreviation`, e.g. "STR"), skills (with governing `attribute`), `item_categories` (`key`, `name`, Ionicons `icon`), items (with `appearance`: layer position → outfit piece or base option, or `null` to hide a base clothing layer; and `item_set`), `item_sets` (`key`, `name`, `description`, `character_class` or null for chest-only sets), rarities, slots, chests **with odds** (`weight`, `chance_percent`), streak milestones, return-bonus rules. (2026-11-14: classes no longer carry `default_appearance`; class looks are outfit items.) |
+| POST | `/characters/` | Accepts `appearance` (partial; missing layers use the default look). Grants and equips the class starting kit and outfit (once, even when retried with the same `id`). |
+| PATCH | `/characters/me/appearance/` | `{"appearance": {layer: option or null, "hair_color": ...}}` → sheet; only the named layers change. Cosmetic only: base-set options only (outfit pieces are rejected; they come from equipped items), equipment untouched. 400 `invalid_appearance` with per-field `details` (unknown layer/option/color, empty required layer, dress clash). |
 | GET | `/characters/me/inventory/` | Paginated owned items (`item_key`, `quantity`, `equipped_slot`, `source`). |
-| POST | `/characters/me/inventory/{id}/equip/` · `.../unequip/` | → sheet. Swaps out the slot's current item atomically. 400 `item_not_equippable`. |
+| POST | `/characters/me/inventory/{id}/equip/` · `.../unequip/` | → sheet. Only the character's own items (404 otherwise, so unowned guard gear can never be equipped). Swaps out the slot's current item atomically. 400 `item_not_equippable`. |
 | GET | `/characters/me/chests/` | Paginated opening history (cost, version, rolled items). |
 | POST | `/characters/me/chests/` | `{"opening_id": "uuid", "chest": "wooden"}` → 201 `{opening, gold}`; the same `opening_id` again → 200 with the original result. 409 `insufficient_gold`, 400 `unknown_chest`. |
 | GET | `/characters/me/streaks/` | `{daily: {current, longest, next_milestone}, tasks: [{task_id, task_title, current, longest, next_milestone}]}` (recurring tasks only). |

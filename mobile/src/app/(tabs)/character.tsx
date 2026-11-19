@@ -1,4 +1,5 @@
 import { router } from 'expo-router';
+import { useMemo } from 'react';
 import { RefreshControl } from 'react-native';
 
 import { userFacingMessage } from '@/api/errors';
@@ -9,10 +10,13 @@ import {
   type CharacterLink,
 } from '@/features/character/components/CharacterDashboard';
 import { CharacterCreationForm } from '@/features/character/components/CharacterCreationForm';
+import { sanitizeAppearance, withEquipment } from '@/features/character/appearance';
 import {
   useCatalog,
   useCharacter,
   useCreateCharacter,
+  useEquippedLooks,
+  useInventory,
   useStreaks,
 } from '@/features/character/hooks';
 
@@ -31,6 +35,15 @@ export default function CharacterScreen() {
   const create = useCreateCharacter();
   const ready = character.data?.status === 'ready';
   const streaks = useStreaks(ready);
+  const inventory = useInventory(ready);
+  const itemLooks = useEquippedLooks(ready);
+  const savedAppearance =
+    character.data?.status === 'ready' ? character.data.sheet.appearance : undefined;
+  // Bundled art + cached sheet/inventory/catalog: renders offline too.
+  const look = useMemo(
+    () => withEquipment(sanitizeAppearance(savedAppearance), itemLooks),
+    [savedAppearance, itemLooks],
+  );
 
   if (character.isLoading) return <LoadingState />;
   if (!character.data) {
@@ -43,6 +56,7 @@ export default function CharacterScreen() {
       onRefresh={() => {
         void character.refetch();
         void streaks.refetch();
+        void inventory.refetch();
       }}
     />
   );
@@ -71,6 +85,7 @@ export default function CharacterScreen() {
       <CharacterDashboard
         sheet={sheet}
         catalog={catalog.data}
+        look={look}
         dailyStreak={streaks.data?.data.daily}
         fetchedAt={fetchedAt}
         fromCache={fromCache}

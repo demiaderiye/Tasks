@@ -1,17 +1,18 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import type { Appearance, Catalog, CharacterClassDefinition } from '@/api/types';
+import type { Catalog, CharacterClassDefinition } from '@/api/types';
 import { Button } from '@/components/Button';
 import { TextField } from '@/components/TextField';
 import { CHARACTER_NAME_MAX_LENGTH } from '@/constants/progression';
-import { colors, radius, spacing, typography } from '@/constants/theme';
+import { borderWidths, colors, fontWeights, radius, spacing, typography } from '@/constants/theme';
 
-import { defaultAppearance } from '../appearance';
+import { DEFAULT_APPEARANCE, type CharacterAppearance } from '../appearance';
 import type { CharacterCreationInput } from '../hooks';
+import { itemLooksOf } from '../equipment';
 import { validateCharacterName } from '../progression';
-import { AppearanceEditor } from './AppearanceEditor';
 import { AttributeList } from './AttributeList';
+import { CharacterCustomizer } from './CharacterCustomizer';
 
 interface CharacterCreationFormProps {
   catalog: Catalog;
@@ -30,10 +31,14 @@ export function CharacterCreationForm({
   const [name, setName] = useState('');
   const [classKey, setClassKey] = useState<string | null>(null);
   const [submitted, setSubmitted] = useState(false);
-  const [appearance, setAppearance] = useState<Appearance>(() =>
-    defaultAppearance(catalog.appearance),
-  );
+  const [appearance, setAppearance] = useState<CharacterAppearance>(DEFAULT_APPEARANCE);
   const selected = catalog.classes.find((definition) => definition.key === classKey);
+  // The class's starting outfit (granted and equipped by the server on creation),
+  // drawn over the base appearance the player customizes.
+  const startingLooks = useMemo(
+    () => (selected ? itemLooksOf(selected.starting_items, catalog) : []),
+    [selected, catalog],
+  );
   const nameError = submitted ? validateCharacterName(name) : undefined;
 
   const submit = () => {
@@ -84,11 +89,10 @@ export function CharacterCreationForm({
           <Text style={styles.label}>Starting attributes</Text>
           <AttributeList values={selected.starting_attributes} definitions={catalog.attributes} />
           <Text style={styles.label}>Appearance</Text>
-          <AppearanceEditor
-            catalog={catalog}
-            classKey={selected.key}
+          <CharacterCustomizer
             value={appearance}
             onChange={setAppearance}
+            itemLooks={startingLooks}
           />
         </>
       ) : null}
@@ -130,13 +134,13 @@ const styles = StyleSheet.create({
   details: { gap: spacing.xs },
   container: { gap: spacing.md },
   title: { ...typography.title, color: colors.text },
-  label: { color: colors.text, fontWeight: '600' },
+  label: { color: colors.text, fontWeight: fontWeights.semibold },
   muted: { color: colors.textMuted },
   error: { color: colors.danger },
   classes: { gap: spacing.sm },
   classCard: {
     backgroundColor: colors.surface,
-    borderWidth: 2,
+    borderWidth: borderWidths.medium,
     borderColor: colors.border,
     borderRadius: radius.lg,
     padding: spacing.md,

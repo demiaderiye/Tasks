@@ -13,6 +13,7 @@ from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 
 from apps.accounts.models import User
+from apps.progression.appearance import default_appearance, validated_appearance
 from apps.progression.models import (
     CategorySkill,
     Character,
@@ -315,9 +316,83 @@ def test_phase3_migration_preserves_and_maps_phase2_progression(phase2_character
         )
     )
     assert mapped == {"performance"}  # mapping to a retired skill dropped
-    # Starting kit of the mapped class, equipped; default appearance.
+    # Starting kit of the mapped class (0005), equipped; appearance
+    # mapped onto the art (0008): the version 1 "class" outfit became the fighter's clothes.
     kit = dict(
         InventoryItem.objects.filter(character=character).values_list("item_key", "equipped_slot")
     )
     assert kit == {"iron_sword": "main_hand", "wooden_shield": "off_hand"}
-    assert character.appearance["hairstyle"] == "short"
+    assert character.appearance_version == 2
+    assert character.appearance == {
+        **default_appearance(),
+        "top": "7",
+        "bottom": "8",
+        "dress": None,
+        "gloves": "2",
+        "shoes": "3",
+    }
+
+
+# --- Appearance version 1 -> 2 (progression 0008) -------------------------------------------
+
+
+@pytest.fixture
+def placeholder_appearances():
+    """Characters with version 1 (placeholder portrait) appearances, before 0008."""
+    apps = migrate_to([("progression", "0007_retired_skill_constraints")])
+    character_model = apps.get_model("progression", "Character")
+    user_model = apps.get_model("accounts", "User")
+    choices = {
+        "mage": {
+            "skin_tone": "ebony",
+            "hairstyle": "ponytail",
+            "hair_color": "auburn",
+            "eye_color": "green",
+            "outfit": "class",
+            "accessory": "glasses",
+        },
+        "rogue": {
+            "skin_tone": "porcelain",
+            "hairstyle": "bald",
+            "hair_color": "azure",
+            "eye_color": "violet",
+            "outfit": "plate",
+            "build": "broad",
+        },
+    }
+    ids = {}
+    for character_class, appearance in choices.items():
+        owner = user_model.objects.create(email=f"v1-{character_class}@example.com")
+        ids[character_class] = character_model.objects.create(
+            user=owner,
+            name="Old",
+            character_class=character_class,
+            ruleset_version=2,
+            appearance=appearance,
+            appearance_version=1,
+        ).pk
+    try:
+        yield ids
+    finally:
+        migrate_to(latest())
+
+
+def test_placeholder_appearances_map_onto_the_art(placeholder_appearances):
+    migrate_to(latest())
+    mage = Character.objects.get(pk=placeholder_appearances["mage"])
+    rogue = Character.objects.get(pk=placeholder_appearances["rogue"])
+
+    assert mage.appearance_version == rogue.appearance_version == 2
+    assert {key: mage.appearance[key] for key in ("body", "hair_color", "pupils")} == {
+        "body": "8",
+        "hair_color": "red",
+        "pupils": "5",
+    }
+    assert (mage.appearance["hair"], mage.appearance["hair_bonus"]) == ("1", "2")
+    assert mage.appearance["dress"] == "5"  # the mage's class outfit
+    assert rogue.appearance["hair"] is None  # bald
+    assert rogue.appearance["hair_color"] == "dark_brown"  # azure has no counterpart
+    assert (rogue.appearance["top"], rogue.appearance["bottom"]) == ("6", "4")  # plate
+    # Every mapped appearance is valid against the current art.
+    for character in (mage, rogue):
+        assert validated_appearance({}, character.appearance) == character.appearance

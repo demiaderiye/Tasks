@@ -77,7 +77,7 @@ function SessionNavigator() {
           <Stack.Screen name="character/allocate" options={{ title: 'Allocate points' }} />
           <Stack.Screen name="character/rewards" options={{ title: 'Reward history' }} />
           <Stack.Screen name="character/skills" options={{ title: 'Skills' }} />
-          <Stack.Screen name="character/inventory" options={{ title: 'Inventory' }} />
+          <Stack.Screen name="character/inventory" options={{ title: 'Equipment' }} />
           <Stack.Screen name="character/chests" options={{ title: 'Chests' }} />
           <Stack.Screen name="character/appearance" options={{ title: 'Appearance' }} />
         </Stack.Protected>

@@ -1,5 +1,4 @@
-// Mirrors backend/apps/progression/config.py. The backend enforces these; the app uses
-// them only for form validation. XP, gold and level rules are deliberately NOT mirrored:
-// the client never computes rewards.
-export const CHARACTER_NAME_MIN_LENGTH = 2;
-export const CHARACTER_NAME_MAX_LENGTH = 30;
+// Generated from the backend (api/generatedDefinitions.ts); used only for form validation.
+// XP, gold and level rules are deliberately NOT exported to the app: the client never
+// computes rewards.
+export { CHARACTER_NAME_MAX_LENGTH, CHARACTER_NAME_MIN_LENGTH } from '@/api/generatedDefinitions';

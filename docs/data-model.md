@@ -48,13 +48,13 @@ TaskCategory 1─* CategorySkill              (skills a category trains)
 
 | Model | Key fields | Constraints / indexes |
 |---|---|---|
-| `Character` | `id` (UUID, client may supply), `user`, `name`, `character_class`, `is_active`, `ruleset_version`, `level`, `highest_level`, `total_xp`, `gold`, `unspent_attribute_points`, `appearance` (JSON feature → option), `appearance_version` | Partial unique `(user) WHERE is_active`; checks: XP ≥ 0, gold ≥ 0, `1 ≤ level ≤ highest_level`, class in catalog, non-empty name. |
+| `Character` | `id` (UUID, client may supply), `user`, `name`, `character_class`, `is_active`, `ruleset_version`, `level`, `highest_level`, `total_xp`, `gold`, `unspent_attribute_points`, `appearance` (JSON art layer → option or null, plus `hair_color`; version 2), `appearance_version` | Partial unique `(user) WHERE is_active`; checks: XP ≥ 0, gold ≥ 0, `1 ≤ level ≤ highest_level`, class in catalog, non-empty name. |
 | `CharacterAttributes` | `character` (PK, 1:1), `strength`, `dexterity`, `vitality`, `intelligence`, `wisdom`, `charisma` | Each ≥ 1. Base values only; equipment bonuses, effective values and combat stats are derived on read. |
 | `SkillProgress` | `character`, `skill`, `total_xp` | Unique `(character, skill)`; XP ≥ 0; skill in catalog. Level derived from XP. Rows created on first reward. |
 | `RewardGrant` | `character`, `kind` (`grant`/`reversal`/`spend`), `source_type` (`task_completion`/`streak_milestone`/`chest_opening`), `source_key`, `task_completion?`, `chest_opening?` (1:1), `reverses?` (1:1 self), `ruleset_version`, `character_xp`, `gold` (signed), `bonus_gold`, `return_bonus?`, `level_before`, `level_after`, `attribute_points_awarded`, `created_at` | Partial unique `(task_completion, source_type, source_key, kind)`; task source ⇒ completion set; milestone ⇒ completion + key; chest source ⇒ `spend` with an opening; bonus gold ⇒ bonus set; grant ⇒ amounts ≥ 0; reversal ⇒ amounts ≤ 0 and `reverses` set; spend ⇒ gold < 0, no XP. Index `(character, -created_at)`. FKs to completions use `RESTRICT`. |
 | `RewardSkillXp` | `grant`, `skill`, `skill_xp` (signed) | Unique `(grant, skill)`. |
 | `CategorySkill` | `category`, `skill` | Unique `(category, skill)`; cascades with the category. Only active skills can be newly mapped (validated by the serializer). |
-| `InventoryItem` | `id`, `character`, `item_key`, `quantity`, `stackable` (copied from the item), `equipped_slot` (`""` = not equipped), `source` (`starting_kit`/`chest`) | Quantity ≥ 1; non-stackable ⇒ quantity 1; stacks never equipped; partial unique one stack per `(character, item_key)`; partial unique one item per `(character, equipped_slot)`. |
+| `InventoryItem` | `id`, `character`, `item_key`, `quantity`, `stackable` (copied from the item), `equipped_slot` (`""` = not equipped; main_hand, off_hand, head, chest, hands, waist, legs, feet, back, accessory), `source` (`starting_kit`/`chest`). Outfit pieces are ordinary items (no separate entitlement table). | Quantity ≥ 1; non-stackable ⇒ quantity 1; stacks never equipped; partial unique one stack per `(character, item_key)`; partial unique one item per `(character, equipped_slot)`. |
 | `ChestOpening` | `id` (client `opening_id`), `character`, `chest_key`, `chest_version`, `gold_cost`, `created_at` | Chest key in catalog. The spend ledger entry points at it 1:1. Index `(character, -created_at)`. |
 | `ChestOpeningItem` | `opening`, `item_key`, `quantity` | Audit of what was rolled; quantity ≥ 1. |
 | `StreakRecord` | `character`, `kind` (`task`/`daily`), `task?`, `longest`, `longest_reached_on` | Unique `(character, kind, task)` with NULLs not distinct; task set ⇔ kind `task`. Current streaks are derived, never stored. |
@@ -93,6 +93,25 @@ know which days an archived task still counted for.
 - **Phase 3 migration (progression 0002–0005, tasks 0006):** schema, data and constraints
   in separate steps; every Phase 2 row is kept. See docs/architecture.md §8 for the class,
   attribute and skill mapping.
+- **Appearance is JSON, validated against generated art manifests:** no column per
+  layer; `appearance.validated_appearance` checks every choice against
+  `appearance_assets.py`, generated from the bundled art. Migration 0008 mapped the
+  version 1 placeholder choices onto the art (frozen mapping tables; build and
+  accessory had no art and were dropped). Outfit art is never stored in the appearance:
+  equipped items draw it at render time.
+- **Class outfit backfill:** migration 0009 adds the outfit item keys and the
+  hands/waist/back slots (choices only). Granting existing characters their outfit is
+  player-data DML, so it is the idempotent `manage.py backfill_class_outfits` command
+  (inventory service `grant_missing_class_outfit`): items already owned are skipped and
+  pieces are equipped only into empty slots; progression is untouched. (A draft migration
+  0010 did this; it was never shared, so it was removed on 2026-11-16 and the dev
+  database's applied-migration row deleted.)
+- **Data changes in migrations (audit 2026-11-16):** tasks 0004 and progression 0003,
+  0006 and 0008 are one-time format changes needed to evolve the schema and stay
+  migrations. Progression 0005 grants starting kits to pre-Phase-3 characters (player
+  data); it is kept unchanged because it is committed history, and it does nothing on a
+  fresh database. No migration seeds reference data: catalogs are code, so there is
+  nothing to synchronize into the database.
 - **Stored vs derived levels:** `Character.level` is stored (always the ruleset level for
   `total_xp`); skill levels and all XP-within-level figures are derived on read.
 

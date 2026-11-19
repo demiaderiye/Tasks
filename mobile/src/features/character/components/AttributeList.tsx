@@ -1,7 +1,15 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { ATTRIBUTES, type Attribute, type AttributeValues, type CatalogEntry } from '@/api/types';
-import { colors, radius, spacing } from '@/constants/theme';
+import {
+  borderWidths,
+  colors,
+  fontSizes,
+  fontWeights,
+  opacity,
+  radius,
+  spacing,
+} from '@/constants/theme';
 
 interface AttributeListProps {
   values: AttributeValues;
@@ -115,17 +123,23 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing.md,
     backgroundColor: colors.surface,
-    borderWidth: 1,
+    borderWidth: borderWidths.thin,
     borderColor: colors.border,
     borderRadius: radius.md,
     padding: spacing.md,
   },
   label: { flex: 1 },
-  name: { color: colors.text, fontWeight: '600', fontSize: 16 },
-  description: { color: colors.textMuted, fontSize: 13 },
-  value: { color: colors.text, fontWeight: '700', fontSize: 18, minWidth: 40, textAlign: 'right' },
-  added: { color: colors.success, fontSize: 14 },
-  bonus: { color: colors.primary, fontSize: 13 },
+  name: { color: colors.text, fontWeight: fontWeights.semibold, fontSize: fontSizes.lg },
+  description: { color: colors.textMuted, fontSize: fontSizes.sm },
+  value: {
+    color: colors.text,
+    fontWeight: fontWeights.bold,
+    fontSize: fontSizes.xxl,
+    minWidth: 40,
+    textAlign: 'right',
+  },
+  added: { color: colors.success, fontSize: fontSizes.md },
+  bonus: { color: colors.primary, fontSize: fontSizes.sm },
   stepper: { flexDirection: 'row', gap: spacing.sm },
   stepButton: {
     width: 36,
@@ -135,6 +149,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  stepText: { color: colors.primary, fontSize: 20, fontWeight: '700' },
-  disabled: { opacity: 0.4 },
+  stepText: { color: colors.primary, fontSize: fontSizes.display, fontWeight: fontWeights.bold },
+  disabled: { opacity: opacity.faded },
 });

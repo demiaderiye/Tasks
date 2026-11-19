@@ -1,26 +1,30 @@
 /**
- * Display helpers for inventory and chests. The server owns ownership, equipment and every
+ * Display helpers for items and chests. The server owns ownership, equipment and every
  * chest roll; these only join server data with catalog definitions for rendering.
+ * Equipment-screen logic (tiles, filters, bonuses, previews) lives in equipment.ts.
  */
-import {
-  ATTRIBUTES,
-  type AttributeValues,
-  type Catalog,
-  type CatalogEntry,
-  type ChestDefinition,
-  type ChestOpening,
-  type InventoryItem,
-  type ItemDefinition,
-  type RarityDefinition,
+import type {
+  Catalog,
+  ChestDefinition,
+  ChestOpening,
+  ItemDefinition,
+  RarityDefinition,
 } from '@/api/types';
 
-type ItemCatalog = Pick<Catalog, 'items' | 'rarities'>;
+export type ItemCatalog = Pick<Catalog, 'items' | 'rarities'>;
+
+export interface KnownItem {
+  /** Undefined when the server knows an item this client release does not. */
+  definition: ItemDefinition | undefined;
+  name: string;
+  rarity: RarityDefinition | undefined;
+}
 
 /** Item definition and rarity by item key (either may be unknown to an older client). */
-function itemLookup(catalog: ItemCatalog) {
+export function itemLookup(catalog: ItemCatalog): (itemKey: string) => KnownItem {
   const definitions = new Map(catalog.items.map((definition) => [definition.key, definition]));
   const rarities = new Map(catalog.rarities.map((rarity) => [rarity.key, rarity]));
-  return (itemKey: string) => {
+  return (itemKey) => {
     const definition = definitions.get(itemKey);
     return {
       definition,
@@ -28,53 +32,6 @@ function itemLookup(catalog: ItemCatalog) {
       rarity: definition ? rarities.get(definition.rarity) : undefined,
     };
   };
-}
-
-export interface OwnedItemView {
-  item: InventoryItem;
-  /** Undefined when the server knows an item this client release does not. */
-  definition: ItemDefinition | undefined;
-  rarity: RarityDefinition | undefined;
-  name: string;
-  equipped: boolean;
-  equippable: boolean;
-}
-
-/** Equipped first, then rarest, then by name. */
-export function ownedItemViews(
-  items: readonly InventoryItem[],
-  catalog: ItemCatalog,
-): OwnedItemView[] {
-  const lookup = itemLookup(catalog);
-  const views = items.map((item) => {
-    const known = lookup(item.item_key);
-    return {
-      item,
-      ...known,
-      equipped: item.equipped_slot !== '',
-      equippable: (known.definition?.slot ?? null) !== null,
-    };
-  });
-  return views.sort(
-    (a, b) =>
-      Number(b.equipped) - Number(a.equipped) ||
-      (b.rarity?.rank ?? 0) - (a.rarity?.rank ?? 0) ||
-      a.name.localeCompare(b.name),
-  );
-}
-
-/** e.g. "+2 Strength, +1 Vitality"; empty string when the item has no modifiers. */
-export function describeModifiers(
-  modifiers: Partial<AttributeValues>,
-  attributes: readonly CatalogEntry[],
-): string {
-  const names = new Map(attributes.map((attribute) => [attribute.key, attribute.name]));
-  return ATTRIBUTES.filter((attribute) => (modifiers[attribute] ?? 0) !== 0)
-    .map((attribute) => {
-      const amount = modifiers[attribute] ?? 0;
-      return `${amount > 0 ? '+' : ''}${amount} ${names.get(attribute) ?? attribute}`;
-    })
-    .join(', ');
 }
 
 export interface ChestOddsView {

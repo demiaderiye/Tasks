@@ -3,12 +3,20 @@ import { StyleSheet, Text, View } from 'react-native';
 import type { Catalog, CharacterSheet, IsoDateTime, StreakStatus } from '@/api/types';
 import { Button } from '@/components/Button';
 import { ProgressBar } from '@/components/ProgressBar';
-import { colors, radius, spacing, typography } from '@/constants/theme';
+import {
+  borderWidths,
+  colors,
+  fontSizes,
+  fontWeights,
+  radius,
+  spacing,
+  typography,
+} from '@/constants/theme';
 
-import { portraitModel } from '../appearance';
+import type { CharacterLook } from '../appearance';
 import { describeLevelProgress, levelProgressRatio } from '../progression';
 import { AttributeList } from './AttributeList';
-import { Portrait } from './Portrait';
+import { CharacterRenderer } from './CharacterRenderer';
 import { SkillList } from './SkillList';
 import { DailyStreakCard, ReturnBonusBanner } from './StreakCard';
 
@@ -19,6 +27,8 @@ interface CharacterDashboardProps {
   sheet: CharacterSheet;
   /** Undefined until the catalog loads (or when it was never cached offline). */
   catalog: Catalog | undefined;
+  /** The saved appearance with equipped items' art applied (see `withEquipment`). */
+  look: CharacterLook;
   dailyStreak: StreakStatus | undefined;
   fetchedAt: IsoDateTime;
   /** Served from the offline copy: server actions (allocation, chests...) are disabled. */
@@ -29,6 +39,7 @@ interface CharacterDashboardProps {
 export function CharacterDashboard({
   sheet,
   catalog,
+  look,
   dailyStreak,
   fetchedAt,
   fromCache,
@@ -38,15 +49,18 @@ export function CharacterDashboard({
   const className =
     catalog?.classes.find((definition) => definition.key === sheet.character_class)?.name ??
     sheet.character_class;
-  const portrait = catalog ? portraitModel(sheet.appearance, catalog, sheet.character_class) : null;
   const proficient = sheet.skills.filter((skill) => skill.proficient);
 
   return (
     <View style={styles.container}>
       <View style={styles.hero}>
-        {portrait ? (
-          <Portrait layers={portrait.layers} size={96} accessibilityLabel={portrait.label} />
-        ) : null}
+        <View style={styles.figure}>
+          <CharacterRenderer
+            appearance={look}
+            size={HERO_SIZE}
+            accessibilityLabel={`${sheet.name}, ${className}`}
+          />
+        </View>
         <View style={styles.heroText}>
           <Text style={styles.name}>{sheet.name}</Text>
           <Text style={styles.subtitle}>
@@ -99,12 +113,12 @@ export function CharacterDashboard({
       <Button label="All skills" variant="secondary" onPress={() => onOpen('skills')} />
 
       <View style={styles.links}>
-        <Button label="Inventory" variant="secondary" onPress={() => onOpen('inventory')} />
+        <Button label="Equipment" variant="secondary" onPress={() => onOpen('inventory')} />
         <Button label="Chests" variant="secondary" onPress={() => onOpen('chests')} />
         <Button
           label="Customize appearance"
           variant="secondary"
-          disabled={fromCache || !catalog}
+          disabled={fromCache}
           onPress={() => onOpen('appearance')}
         />
         <Button label="Reward history" variant="secondary" onPress={() => onOpen('rewards')} />
@@ -122,25 +136,29 @@ function Stat({ label, value }: { label: string; value: number }) {
   );
 }
 
+/** Full-body height: prominent without pushing the stats off screen. */
+const HERO_SIZE = 200;
+
 const styles = StyleSheet.create({
   container: { gap: spacing.md },
   hero: { flexDirection: 'row', alignItems: 'center', gap: spacing.lg },
-  heroText: { flex: 1, gap: 2 },
+  figure: { backgroundColor: colors.chip, borderRadius: radius.lg, padding: spacing.xs },
+  heroText: { flex: 1, gap: spacing.xxs },
   name: { ...typography.title, color: colors.text },
   subtitle: { ...typography.heading, color: colors.primary },
-  muted: { color: colors.textMuted, fontSize: 13 },
+  muted: { color: colors.textMuted, fontSize: fontSizes.sm },
   body: { color: colors.text },
   card: {
     backgroundColor: colors.surface,
     borderRadius: radius.lg,
-    borderWidth: 1,
+    borderWidth: borderWidths.thin,
     borderColor: colors.border,
     padding: spacing.lg,
     gap: spacing.sm,
   },
   stats: { flexDirection: 'row', justifyContent: 'space-between', marginTop: spacing.xs },
   stat: { alignItems: 'center', flex: 1 },
-  statValue: { color: colors.text, fontSize: 20, fontWeight: '700' },
+  statValue: { color: colors.text, fontSize: fontSizes.display, fontWeight: fontWeights.bold },
   callout: {
     backgroundColor: colors.chip,
     borderRadius: radius.lg,

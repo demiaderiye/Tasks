@@ -9,8 +9,16 @@ from fractions import Fraction
 import pytest
 
 from apps.progression import config
+from apps.progression.appearance import default_appearance, validated_appearance
+from apps.progression.appearance_assets import (
+    CLOTHING_LAYERS,
+    LAYER_OPTIONS,
+    PIECE_LAYERS,
+    RENDER_ORDER,
+    REQUIRED_LAYERS,
+)
 from apps.progression.catalog import (
-    APPEARANCE_FEATURES,
+    ATTRIBUTES,
     SKILL_DEFINITIONS,
     SKILLS,
     Attribute,
@@ -19,7 +27,17 @@ from apps.progression.catalog import (
 from apps.progression.chests import roll_chest
 from apps.progression.classes import CHARACTER_CLASSES
 from apps.progression.config import RULESET_V2, StreakMilestone
-from apps.progression.items import CHEST_DEFINITIONS, CHESTS, ITEM_DEFINITIONS, ITEMS
+from apps.progression.exceptions import InvalidAppearanceError
+from apps.progression.items import (
+    CHEST_DEFINITIONS,
+    CHESTS,
+    ITEM_CATEGORIES,
+    ITEM_DEFINITIONS,
+    ITEM_SET_DEFINITIONS,
+    ITEMS,
+    ItemCategory,
+    Rarity,
+)
 from apps.progression.leveling import CharacterXpState, LevelCurve, apply_xp_change
 from apps.progression.models import RewardSource
 from apps.progression.rewards import bonus_gold, calculate_task_reward, suggested_skills
@@ -263,6 +281,11 @@ class TestCatalog:
             weapons = [item.weapon_category for item in items if item.weapon_category]
             assert all(w in definition.preferred_weapons for w in weapons)
 
+    def test_every_item_category_and_attribute_has_display_data(self):
+        assert [c.key for c in ITEM_CATEGORIES] == list(ItemCategory)
+        abbreviations = [a.abbreviation for a in ATTRIBUTES]
+        assert len(set(abbreviations)) == len(Attribute)
+
     def test_items_are_consistent(self):
         assert len({item.key for item in ITEMS}) == len(ITEMS)
         for item in ITEMS:
@@ -277,9 +300,110 @@ class TestCatalog:
             assert all(reward.item in ITEM_DEFINITIONS for reward in chest.rewards)
             assert all(reward.weight > 0 for reward in chest.rewards)
 
-    def test_appearance_defaults_are_options(self):
-        for feature in APPEARANCE_FEATURES:
-            assert feature.default in {option.key for option in feature.options}
+    def test_item_looks_draw_only_art_that_exists(self):
+        """Mirrors what the app can draw (appearance.ts withEquipment): a piece at its own
+        position, a base option on a clothing layer, or None hiding base clothing."""
+        for item in ITEMS:
+            for layer, option in item.appearance.items():
+                assert layer in RENDER_ORDER, (item.key, layer)
+                if option is None:
+                    assert layer in CLOTHING_LAYERS
+                    assert layer not in REQUIRED_LAYERS
+                elif option in PIECE_LAYERS:
+                    assert PIECE_LAYERS[option] == layer, (item.key, option)
+                else:
+                    assert layer in CLOTHING_LAYERS
+                    assert option in LAYER_OPTIONS[layer]
+
+    def test_every_outfit_piece_is_worn_by_some_item(self):
+        drawn = {option for item in ITEMS for option in item.appearance.values()}
+        assert set(PIECE_LAYERS) <= drawn
+
+    def test_outfit_items_belong_to_known_sets_and_draw_that_set(self):
+        for item in ITEMS:
+            if item.item_set is None:
+                continue
+            assert item.item_set in ITEM_SET_DEFINITIONS
+            assert item.slot is not None
+            pieces = [option for option in item.appearance.values() if option in PIECE_LAYERS]
+            assert pieces
+            assert all(piece.startswith(f"{item.item_set}.") for piece in pieces)
+
+    def test_each_class_starts_with_exactly_its_own_outfit_set(self):
+        outfit_sets = [definition.outfit_set for definition in CHARACTER_CLASSES.values()]
+        assert len(set(outfit_sets)) == len(outfit_sets)
+        for definition in CHARACTER_CLASSES.values():
+            outfit = {item.key for item in ITEMS if item.item_set == definition.outfit_set}
+            starting_sets = {ITEM_DEFINITIONS[key].item_set for key in definition.starting_items}
+            assert outfit
+            assert outfit <= set(definition.starting_items)
+            assert starting_sets <= {None, definition.outfit_set}
+
+    def test_guard_sets_come_only_from_chests_at_their_rarity(self):
+        class_sets = {definition.outfit_set for definition in CHARACTER_CLASSES.values()}
+        chest_items = {reward.item for chest in CHESTS for reward in chest.rewards}
+        expected = {
+            "elven_guard": Rarity.RARE,
+            "mountain_guard": Rarity.RARE,
+            "high_knight": Rarity.EPIC,
+        }
+        assert set(ITEM_SET_DEFINITIONS) - class_sets == set(expected)
+        for item in ITEMS:
+            if item.item_set in expected:
+                assert item.rarity == expected[item.item_set]
+                assert item.key in chest_items
+            elif item.item_set in class_sets:
+                assert item.key not in chest_items  # class outfits are never sold
+
+    def test_outfit_pieces_add_no_stats_beyond_the_kit_items_they_replaced(self):
+        with_stats = {item.key for item in ITEMS if item.item_set and item.modifiers}
+        assert with_stats == {"ranger_boots", "rogue_trousers"}
+
+
+class TestAppearanceRules:
+    BASE = default_appearance()
+
+    def test_outfit_art_cannot_be_chosen_as_appearance(self):
+        """Only equipment draws outfit pieces: editing the look never unlocks them."""
+        with pytest.raises(InvalidAppearanceError) as error:
+            validated_appearance(
+                {"top": "high_knight.undershirt", "back": "elven_guard.cape"}, self.BASE
+            )
+        assert error.value.details == {
+            "top": "Unknown top option.",
+            "back": "Unknown appearance layer.",
+        }
+
+    def test_partial_choices_keep_the_rest(self):
+        appearance = validated_appearance({"hair": "5", "hair_color": "red"}, self.BASE)
+
+        assert appearance == {**self.BASE, "hair": "5", "hair_color": "red"}
+
+    def test_optional_layers_can_be_removed_but_required_ones_cannot(self):
+        assert validated_appearance({"hair": None, "top": None}, self.BASE)["hair"] is None
+        with pytest.raises(InvalidAppearanceError) as error:
+            validated_appearance({"mouth": None, "pupils": None}, self.BASE)
+        assert set(error.value.details) == {"mouth", "pupils"}
+
+    def test_every_option_in_the_manifest_is_accepted(self):
+        for layer, options in LAYER_OPTIONS.items():
+            for option in options:
+                choice = (
+                    {layer: option, "top": None, "bottom": None}
+                    if layer == "dress"
+                    else {layer: option}
+                )
+                assert validated_appearance(choice, self.BASE)[layer] == option
+
+    def test_unknown_values_are_reported_per_field(self):
+        with pytest.raises(InvalidAppearanceError) as error:
+            validated_appearance({"hair": "0", "hair_color": "teal", "wings": "1"}, self.BASE)
+
+        assert error.value.details == {
+            "hair": "Unknown hair option.",
+            "hair_color": "Unknown hair color.",
+            "wings": "Unknown appearance layer.",
+        }
 
     def test_every_reward_source_is_known(self):
         assert {source.value for source in RewardSource} == {

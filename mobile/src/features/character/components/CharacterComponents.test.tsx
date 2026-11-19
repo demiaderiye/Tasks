@@ -1,10 +1,11 @@
 import { describe, expect, it, jest } from '@jest/globals';
 // React Native Testing Library v14: render and events are async (React 19 concurrent rendering).
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { fireEvent, render, screen, within } from '@testing-library/react-native';
 
+import { DEFAULT_APPEARANCE, sanitizeAppearance } from '../appearance';
+import { EQUIPMENT_PIECES } from '../assets/generatedAssetRegistry';
 import { chestOddsViews } from '../items';
 import { CATALOG, SHEET, ZERO_ATTRIBUTES } from '../testFixtures';
-import { AppearanceEditor } from './AppearanceEditor';
 import { AttributeList } from './AttributeList';
 import { CharacterCreationForm } from './CharacterCreationForm';
 import { CharacterDashboard } from './CharacterDashboard';
@@ -21,7 +22,8 @@ describe('CharacterCreationForm', () => {
 
     await fireEvent.changeText(screen.getByLabelText('Name'), '  Lyra ');
     await fireEvent.press(screen.getByRole('radio', { name: 'Mage' }));
-    await fireEvent.press(screen.getByRole('button', { name: 'Curly' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Hair' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Hair 3' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Create hero' }));
 
     expect(screen.getByLabelText('Wisdom 8')).toBeTruthy();
@@ -30,8 +32,21 @@ describe('CharacterCreationForm', () => {
     expect(onSubmit).toHaveBeenCalledWith({
       name: 'Lyra',
       character_class: 'mage',
-      appearance: { skin_tone: 'sand', hairstyle: 'curly', outfit: 'class' },
+      // Only the base look is sent: the class outfit is equipment the server grants.
+      appearance: { ...DEFAULT_APPEARANCE, hair: '3' },
     });
+  });
+
+  it('dresses the preview in the chosen class starting outfit', async () => {
+    await render(
+      <CharacterCreationForm catalog={CATALOG} submitting={false} onSubmit={jest.fn()} />,
+    );
+
+    await fireEvent.press(screen.getByRole('radio', { name: 'Fighter' }));
+
+    const top = within(screen.getByTestId('character-preview')).getByTestId('character-layer-top');
+    expect(top.props.source).toBe(EQUIPMENT_PIECES['knight.armor']?.images.male[0]);
+    expect(screen.getByText("Starting gear: Iron sword, Knight's Armor")).toBeTruthy();
   });
 
   it('does not submit without a valid name and class', async () => {
@@ -66,6 +81,7 @@ describe('CharacterDashboard', () => {
   const props = {
     sheet: SHEET,
     catalog: CATALOG,
+    look: sanitizeAppearance(SHEET.appearance),
     dailyStreak: { current: 2, longest: 5, next_milestone: { length: 3, gold: 25 } },
     fetchedAt: '2026-11-12T15:00:00Z',
   };
@@ -74,9 +90,7 @@ describe('CharacterDashboard', () => {
     await render(<CharacterDashboard {...props} fromCache={false} onOpen={jest.fn()} />);
 
     expect(screen.getByText('Fighter · Level 2')).toBeTruthy();
-    expect(
-      screen.getByRole('image', { name: /^Portrait: Sand skin tone, Short hairstyle/ }),
-    ).toBeTruthy();
+    expect(screen.getByRole('image', { name: 'Aria, Fighter' })).toBeTruthy();
     expect(screen.getAllByText('50 / 282 XP to level 3').length).toBeGreaterThan(0);
     expect(screen.getByLabelText('Gold: 70')).toBeTruthy();
     expect(screen.getByText('2 perfect days')).toBeTruthy();
@@ -133,25 +147,6 @@ describe('CharacterDashboard', () => {
     expect(screen.getByText(/^Welcome back! ×1.5 gold on your next 2 task/)).toBeTruthy();
     expect(screen.getByText(/up to 65 extra gold/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Allocate points' })).toBeNull();
-  });
-});
-
-describe('AppearanceEditor', () => {
-  it('previews choices on the portrait and reports changes', async () => {
-    const onChange = jest.fn();
-    await render(
-      <AppearanceEditor
-        catalog={CATALOG}
-        classKey="fighter"
-        value={SHEET.appearance}
-        onChange={onChange}
-      />,
-    );
-
-    expect(screen.getByRole('image', { name: /Class colors outfit$/ })).toBeTruthy();
-    await fireEvent.press(screen.getByRole('button', { name: "Scholar's robe" }));
-
-    expect(onChange).toHaveBeenCalledWith({ ...SHEET.appearance, outfit: 'robe' });
   });
 });
 

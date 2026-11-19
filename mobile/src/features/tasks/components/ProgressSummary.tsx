@@ -1,7 +1,7 @@
 import { StyleSheet, Text, View } from 'react-native';
 
 import { ProgressBar } from '@/components/ProgressBar';
-import { colors, radius, spacing } from '@/constants/theme';
+import { borderWidths, colors, fontSizes, fontWeights, radius, spacing } from '@/constants/theme';
 
 interface ProgressSummaryProps {
   completed: number;
@@ -29,11 +29,11 @@ const styles = StyleSheet.create({
   card: {
     backgroundColor: colors.surface,
     borderRadius: radius.lg,
-    borderWidth: 1,
+    borderWidth: borderWidths.thin,
     borderColor: colors.border,
     padding: spacing.lg,
     gap: spacing.sm,
   },
-  headline: { color: colors.text, fontSize: 17, fontWeight: '600' },
-  overdue: { color: colors.warning, fontWeight: '600' },
+  headline: { color: colors.text, fontSize: fontSizes.xl, fontWeight: fontWeights.semibold },
+  overdue: { color: colors.warning, fontWeight: fontWeights.semibold },
 });

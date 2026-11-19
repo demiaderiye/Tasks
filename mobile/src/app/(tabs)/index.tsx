@@ -4,7 +4,7 @@ import { RefreshControl, StyleSheet, Text } from 'react-native';
 import { Button } from '@/components/Button';
 import { EmptyState, ErrorMessage, LoadingState } from '@/components/StatusViews';
 import { Screen } from '@/components/Screen';
-import { colors, typography } from '@/constants/theme';
+import { colors, spacing, typography } from '@/constants/theme';
 import { useCategoryColors } from '@/features/categories/hooks';
 import { RewardFeedback } from '@/features/character/components/RewardFeedback';
 import { DailyStreakCard, ReturnBonusBanner } from '@/features/character/components/StreakCard';
@@ -82,5 +82,5 @@ export default function TodayScreen() {
 
 const styles = StyleSheet.create({
   date: { ...typography.title, color: colors.text },
-  section: { ...typography.heading, color: colors.text, marginTop: 8 },
+  section: { ...typography.heading, color: colors.text, marginTop: spacing.sm },
 });

@@ -1,57 +1,18 @@
 import { describe, expect, it } from '@jest/globals';
 
-import type { InventoryItem } from '@/api/types';
-
-import {
-  chestAvailability,
-  chestOddsViews,
-  chestOpeningItems,
-  describeModifiers,
-  ownedItemViews,
-} from './items';
+import { chestAvailability, chestOddsViews, chestOpeningItems, itemLookup } from './items';
 import { CATALOG } from './testFixtures';
 
-function owned(id: string, itemKey: string, overrides: Partial<InventoryItem> = {}): InventoryItem {
-  return {
-    id,
-    item_key: itemKey,
-    quantity: 1,
-    equipped_slot: '',
-    source: 'chest',
-    created_at: '2026-11-12T15:00:00Z',
-    ...overrides,
-  };
-}
+describe('itemLookup', () => {
+  it('joins an item key with its definition and rarity, tolerating unknown items', () => {
+    const lookup = itemLookup(CATALOG);
 
-describe('ownedItemViews', () => {
-  it('lists equipped items first, then by rarity, and keeps unknown items', () => {
-    const views = ownedItemViews(
-      [
-        owned('1', 'herb', { quantity: 3 }),
-        owned('2', 'oak_shield'),
-        owned('3', 'iron_sword', { equipped_slot: 'main_hand' }),
-        owned('4', 'future_item'),
-      ],
-      CATALOG,
-    );
-
-    expect(views.map((view) => view.name)).toEqual([
-      'Iron sword',
-      'Oak shield',
-      'Herb',
-      'future_item',
-    ]);
-    expect(views.map((view) => view.equippable)).toEqual([true, true, false, false]);
-    expect(views[0]!.equipped).toBe(true);
-  });
-});
-
-describe('describeModifiers', () => {
-  it('lists non-zero modifiers in attribute order with signs', () => {
-    expect(describeModifiers({ vitality: 2, dexterity: -1 }, CATALOG.attributes)).toBe(
-      '-1 Dexterity, +2 Vitality',
-    );
-    expect(describeModifiers({}, CATALOG.attributes)).toBe('');
+    expect(lookup('oak_shield')).toMatchObject({ name: 'Oak shield', rarity: { key: 'rare' } });
+    expect(lookup('future_item')).toEqual({
+      definition: undefined,
+      name: 'future_item',
+      rarity: undefined,
+    });
   });
 });
 

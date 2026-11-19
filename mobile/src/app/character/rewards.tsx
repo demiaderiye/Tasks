@@ -3,7 +3,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import type { RewardHistoryEntry } from '@/api/types';
 import { EmptyState, ErrorMessage, LoadingState } from '@/components/StatusViews';
-import { colors, radius, spacing } from '@/constants/theme';
+import { borderWidths, colors, fontSizes, fontWeights, radius, spacing } from '@/constants/theme';
 import { RewardChips } from '@/features/character/components/RewardChips';
 import { useCatalog, useRewardHistory, useSkillNames } from '@/features/character/hooks';
 import { describeReward, rewardSourceLabel } from '@/features/character/progression';
@@ -82,13 +82,13 @@ const styles = StyleSheet.create({
   content: { padding: spacing.lg, gap: spacing.sm },
   row: {
     backgroundColor: colors.surface,
-    borderWidth: 1,
+    borderWidth: borderWidths.thin,
     borderColor: colors.border,
     borderRadius: radius.md,
     padding: spacing.md,
     gap: spacing.xs,
   },
-  title: { color: colors.text, fontWeight: '600', fontSize: 16 },
-  muted: { color: colors.textMuted, fontSize: 13 },
-  level: { color: colors.primary, fontWeight: '600' },
+  title: { color: colors.text, fontWeight: fontWeights.semibold, fontSize: fontSizes.lg },
+  muted: { color: colors.textMuted, fontSize: fontSizes.sm },
+  level: { color: colors.primary, fontWeight: fontWeights.semibold },
 });

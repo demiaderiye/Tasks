@@ -1,7 +1,7 @@
 import { StyleSheet, Text, View } from 'react-native';
 
 import type { ReturnBonus, StreakStatus } from '@/api/types';
-import { colors, radius, spacing } from '@/constants/theme';
+import { borderWidths, colors, fontSizes, fontWeights, radius, spacing } from '@/constants/theme';
 
 import { describeDailyStreak, describeNextMilestone, describeReturnBonus } from '../progression';
 
@@ -44,19 +44,19 @@ export function ReturnBonusBanner({ bonus }: { bonus: ReturnBonus }) {
 const styles = StyleSheet.create({
   card: {
     backgroundColor: colors.surface,
-    borderWidth: 1,
+    borderWidth: borderWidths.thin,
     borderColor: colors.border,
     borderRadius: radius.lg,
     padding: spacing.md,
-    gap: 2,
+    gap: spacing.xxs,
   },
-  title: { color: colors.textMuted, fontWeight: '600', fontSize: 13 },
-  value: { color: colors.text, fontWeight: '700', fontSize: 18 },
-  muted: { color: colors.textMuted, fontSize: 13 },
+  title: { color: colors.textMuted, fontWeight: fontWeights.semibold, fontSize: fontSizes.sm },
+  value: { color: colors.text, fontWeight: fontWeights.bold, fontSize: fontSizes.xxl },
+  muted: { color: colors.textMuted, fontSize: fontSizes.sm },
   banner: {
     backgroundColor: colors.warningSurface,
     borderColor: colors.warningBorder,
-    borderWidth: 1,
+    borderWidth: borderWidths.thin,
     borderRadius: radius.lg,
     padding: spacing.md,
   },

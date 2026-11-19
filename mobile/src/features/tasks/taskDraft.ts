@@ -7,13 +7,13 @@ import { z } from 'zod';
 import type { Frequency, IsoDate, Priority, Recurrence, Task, Uuid } from '@/api/types';
 import {
   DEFAULT_REMINDER_REPEAT_MINUTES,
-  DIFFICULTY_DEFAULT,
-  DIFFICULTY_MAX,
-  DIFFICULTY_MIN,
+  TASK_DIFFICULTY_DEFAULT,
+  TASK_DIFFICULTY_MAX,
+  TASK_DIFFICULTY_MIN,
   MAX_RECURRENCE_INTERVAL,
   REMINDER_REPEAT_INTERVAL_MAX_MINUTES,
   REMINDER_REPEAT_INTERVAL_MIN_MINUTES,
-  TITLE_MAX_LENGTH,
+  TASK_TITLE_MAX_LENGTH,
 } from '@/constants/tasks';
 import { fromIsoDate } from '@/lib/dates';
 
@@ -33,11 +33,11 @@ export interface TaskDraft {
 
 export const taskFormSchema = z
   .object({
-    title: z.string().trim().min(1, 'Title is required.').max(TITLE_MAX_LENGTH),
+    title: z.string().trim().min(1, 'Title is required.').max(TASK_TITLE_MAX_LENGTH),
     description: z.string().max(5000),
     category: z.string().nullable(),
     priority: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]),
-    difficulty: z.number().int().min(DIFFICULTY_MIN).max(DIFFICULTY_MAX),
+    difficulty: z.number().int().min(TASK_DIFFICULTY_MIN).max(TASK_DIFFICULTY_MAX),
     scheduleType: z.enum(['once', 'recurring']),
     dueDate: z.string().nullable(),
     dueTime: z.string().nullable(),
@@ -89,7 +89,7 @@ export function defaultFormValues(today: IsoDate): TaskFormValues {
     description: '',
     category: null,
     priority: 2,
-    difficulty: DIFFICULTY_DEFAULT,
+    difficulty: TASK_DIFFICULTY_DEFAULT,
     scheduleType: 'once',
     dueDate: null,
     dueTime: null,

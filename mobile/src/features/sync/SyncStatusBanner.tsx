@@ -1,6 +1,6 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { colors, radius, spacing } from '@/constants/theme';
+import { borderWidths, colors, fontSizes, fontWeights, radius, spacing } from '@/constants/theme';
 
 import { useSyncStore } from './syncStore';
 
@@ -38,12 +38,12 @@ const styles = StyleSheet.create({
   container: {
     backgroundColor: colors.warningSurface,
     borderColor: colors.warningBorder,
-    borderWidth: 1,
+    borderWidth: borderWidths.thin,
     borderRadius: radius.md,
     padding: spacing.md,
     gap: spacing.xs,
   },
-  text: { color: colors.text, fontSize: 13 },
+  text: { color: colors.text, fontSize: fontSizes.sm },
   notice: { color: colors.warning },
-  dismiss: { color: colors.primary, fontWeight: '600', marginTop: spacing.xs },
+  dismiss: { color: colors.primary, fontWeight: fontWeights.semibold, marginTop: spacing.xs },
 });
