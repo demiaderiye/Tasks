@@ -1,6 +1,8 @@
 name: Backend
 
 on:
+  # Manual runs, e.g. after a push whose path filter could not be evaluated.
+  workflow_dispatch:
   push:
     branches: [main]
     paths: ["backend/**", ".github/workflows/backend.yml"]
