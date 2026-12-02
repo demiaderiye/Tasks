@@ -10,7 +10,7 @@ docs/standalone-split.md.
 
 | # | Increment | Status | Verification |
 |---|---|---|---|
-| 0 | Clone beside the RPG repo, no remote; RPG HEAD tagged (local tag) | Done | RPG repo unchanged (`e4f1d57`, untracked `docs/Attributes.md` untouched) |
+| 0 | Clone beside the RPG repo (no RPG remote); RPG HEAD tagged (local tag); pushed to `github.com/demiaderiye/Tasks` | Done | RPG repo unchanged (`e4f1d57`, untracked `docs/Attributes.md` untouched) |
 | 1 | Isolated environment: Compose project `task-app`, database `task_app` on 5434, API 8001, new secrets; `.gitattributes` (LF) | Done | Separate volume; RPG container never started |
 | 2 | Audit and classification; baseline 428 backend / 185 mobile tests | Done | docs/standalone-split.md §1 |
 | 3 | Streaks moved into `apps.tasks` (pure rules, user-keyed `StreakRecord`, `GET /streaks/`), raised in the completion transaction | Done | `test_streak_rules.py`, `test_streaks.py`, `test_concurrency.py` (30 tests) |
@@ -42,7 +42,7 @@ app):
   app's own process was running, and that process touched it (logcat).
 
 Not verified: the documented RPG data copy procedure (no data was copied); iOS; CI on
-GitHub (no remote).
+GitHub (no run had started after the first push).
 
 ## RPG history (before 2026-12-02)
 
@@ -178,7 +178,8 @@ stale "busy" description after loading ended.
   because of long paths; see docs/development.md.
 - Not exercised on a device: a physical Android phone, TalkBack end-to-end, the date/time
   pickers, a sync conflict (`stale_update`) from two devices, release (non-debug) builds.
-- GitHub Actions workflows have not run yet (no push performed).
+- GitHub Actions workflows have not run yet: no run started after the first push to
+  `demiaderiye/Tasks` (2026-12-02); see docs/standalone-split.md §6.
 - iOS was not built or run (Windows host).
 - Category management is online-only; tasks created offline can only use already-synced
   categories.
@@ -194,7 +195,7 @@ stale "busy" description after loading ended.
 
 1. Exercise the remaining device gaps using the **Untested** items in
    docs/manual-testing.md.
-2. Create the private GitHub repository, push, and confirm both CI workflows pass
+2. Get both CI workflows to run and pass on `demiaderiye/Tasks`
    (docs/standalone-split.md §6).
 3. Choose the real application ID before any store release (docs/standalone-split.md §3).
 4. Investigate the one-off startup sync notice (token-refresh race suspected).

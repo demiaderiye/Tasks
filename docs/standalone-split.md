@@ -11,7 +11,7 @@ project lives on unchanged in its own repository; nothing here pushes to it.
 | Item | RPG project | This repository |
 |---|---|---|
 | Location | `Documents/Task-RPG-app` | `Documents/task-app` (sibling) |
-| Remote | `github.com/<owner>/Task-RPG-app` | none yet (see §6) |
+| Remote | `github.com/<owner>/Task-RPG-app` | `github.com/demiaderiye/Tasks` (see §6) |
 | History | `main` = `origin/main` = `e4f1d57`, tagged `pre-task-app-split` | full history cloned |
 | Compose project / volume | `task-rpg-app` / `task-rpg-app_postgres_data` | `task-app` / `task-app_postgres_data` |
 | Database / port | `task_rpg` on 5433 | `task_app` on 5434 |
@@ -67,7 +67,7 @@ out CRLF and Prettier fails on every file. Fixed with `.gitattributes`
 
 | Decision | Why |
 |---|---|
-| Clone, don't fork in place | The RPG repository keeps its history, remote and working tree untouched (its untracked `docs/Attributes.md` included). The clone has no remote, so nothing here can be pushed to it. |
+| Clone, don't fork in place | The RPG repository keeps its history, remote and working tree untouched (its untracked `docs/Attributes.md` included). The clone never had a remote pointing at the RPG repository, so nothing here can be pushed to it. |
 | Keep the migration history; retire RPG tables with a forward migration | No task migration depends on `progression`, so no reset is needed. `tasks.0008` drops the `progression_*` tables only where they exist (a database copied from the RPG project); on a fresh database it does nothing. No history was rewritten. |
 | Streaks become a task feature for every user | Current streaks never needed RPG data. Longest runs move from character-keyed to user-keyed `StreakRecord`s and are raised in the completion transaction. **Behavior change:** users without a character previously saw no streaks; now everyone does. Milestone gold was removed with gold. |
 | Carry longest streaks over from a copied RPG database | 0008 keeps each user's best value per streak, so achievements survive if data is ever copied (docs/development.md). Characters, rewards and items are not carried over. |
@@ -163,14 +163,16 @@ on, which this app still honors.
 
 ## 6. Connecting a GitHub remote
 
-This repository has no remote. To publish it privately (account and name are the
-owner's choice; nothing was guessed):
+`origin` is `https://github.com/demiaderiye/Tasks.git`, created by the owner on
+2026-12-02. It is **public** by the owner's decision (the brief had asked for a private
+repository), so the full history, including the RPG commits before the split, is
+visible. No secrets are tracked: `.env` files are ignored, and the changes and history
+were scanned before the first push. The repository's auto-generated "Initial commit"
+(README only) was replaced, with the owner's approval, by this history.
 
-```bash
-gh auth login                                   # if not signed in
-gh repo create <owner>/<name> --private --source . --remote origin
-git push -u origin main
-```
+The RPG repository's remote was never added here. Do not add it.
 
-Do not reuse the RPG repository's URL. CI (`.github/workflows/`) runs on the first push;
-it has not run for this repository yet.
+CI (`.github/workflows/`) had not started a run within a few minutes of the first push,
+although GitHub lists both workflows as active. Check Settings → Actions → General if
+runs stay absent. The next push that touches `backend/` or `mobile/`, or a pull request,
+triggers them.
