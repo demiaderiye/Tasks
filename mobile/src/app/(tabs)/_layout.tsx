@@ -34,8 +34,8 @@ export default function TabsLayout() {
         options={{ title: 'All tasks', tabBarIcon: tabIcon('list-outline') }}
       />
       <Tabs.Screen
-        name="character"
-        options={{ title: 'Hero', tabBarIcon: tabIcon('shield-outline') }}
+        name="streaks"
+        options={{ title: 'Streaks', tabBarIcon: tabIcon('flame-outline') }}
       />
       <Tabs.Screen
         name="settings"

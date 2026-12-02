@@ -21,16 +21,16 @@ jobs:
       postgres:
         image: postgres:17-alpine
         env:
-          POSTGRES_DB: task_rpg
-          POSTGRES_USER: task_rpg
+          POSTGRES_DB: task_app
+          POSTGRES_USER: task_app
           POSTGRES_PASSWORD: ci-only-password
         ports: ["5432:5432"]
         options: >-
-          --health-cmd "pg_isready -U task_rpg -d task_rpg"
+          --health-cmd "pg_isready -U task_app -d task_app"
           --health-interval 5s --health-timeout 5s --health-retries 10
     env:
       DJANGO_SECRET_KEY: ci-only-not-a-secret
-      DATABASE_URL: postgres://task_rpg:ci-only-password@localhost:5432/task_rpg
+      DATABASE_URL: postgres://task_app:ci-only-password@localhost:5432/task_app
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

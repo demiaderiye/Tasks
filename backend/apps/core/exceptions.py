@@ -4,7 +4,7 @@ Every API error response has the shape::
 
     {"error": {"code": "<machine_code>", "message": "<human text>", "details": {...}}}
 
-so mobile and future clients (e.g. Godot) handle errors uniformly. The sync endpoint
+so mobile and any future clients handle errors uniformly. The sync endpoint
 reuses ``describe_exception`` so per-operation errors have the same shape.
 """
 

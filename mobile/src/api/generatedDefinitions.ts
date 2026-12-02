@@ -30,19 +30,3 @@ export const FREQUENCIES = ['daily', 'weekly', 'monthly'] as const;
 
 /** From backend TaskPriority. */
 export const PRIORITIES = [1, 2, 3, 4] as const;
-
-/** From backend apps/progression/config.py. */
-export const CHARACTER_NAME_MIN_LENGTH = 2;
-
-/** From backend apps/progression/config.py. */
-export const CHARACTER_NAME_MAX_LENGTH = 30;
-
-/** From backend apps/progression/catalog.py. */
-export const ATTRIBUTES = [
-  'strength',
-  'dexterity',
-  'vitality',
-  'intelligence',
-  'wisdom',
-  'charisma',
-] as const;

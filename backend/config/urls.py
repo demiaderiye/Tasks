@@ -7,7 +7,6 @@ api_v1: list[URLPattern | URLResolver] = [
     path("profile/", include("apps.accounts.urls.profile")),
     path("", include("apps.tasks.urls")),
     path("sync/", include("apps.sync.urls")),
-    path("", include("apps.progression.urls")),
     path("schema/", SpectacularAPIView.as_view(), name="schema"),
     path("docs/", SpectacularSwaggerView.as_view(url_name="schema"), name="docs"),
 ]

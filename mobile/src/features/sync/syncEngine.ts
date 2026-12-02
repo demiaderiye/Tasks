@@ -10,7 +10,7 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { apiRequest } from '@/api/client';
-import type { RewardSummary, SyncResponse } from '@/api/types';
+import type { SyncResponse } from '@/api/types';
 import {
   deleteRowsMissingFromServer,
   deleteTaskOccurrences,
@@ -37,12 +37,10 @@ export const LAST_SYNCED_KEY = 'sync.lastSyncedAt';
 
 export interface SyncOutcome {
   notices: SyncNotice[];
-  confirmedRewards: RewardSummary[];
 }
 
 export async function synchronize(db: SQLiteDatabase): Promise<SyncOutcome> {
   const notices: SyncNotice[] = [];
-  const confirmedRewards: RewardSummary[] = [];
   let fullResync = (await getMeta(db, CURSOR_KEY)) === null;
 
   for (let round = 0; round < MAX_ROUNDS; round += 1) {
@@ -51,7 +49,6 @@ export async function synchronize(db: SQLiteDatabase): Promise<SyncOutcome> {
     const summary = summarizeResults(response.results, entries);
     await applyResponse(db, response, summary, fullResync);
     notices.push(...summary.notices);
-    confirmedRewards.push(...summary.confirmedRewards);
 
     if (summary.needsFullResync && !fullResync) {
       fullResync = true;
@@ -60,7 +57,7 @@ export async function synchronize(db: SQLiteDatabase): Promise<SyncOutcome> {
     fullResync = false;
     if ((await readSendableEntries(db, 1)).length === 0) break;
   }
-  return { notices, confirmedRewards };
+  return { notices };
 }
 
 async function sendBatch(

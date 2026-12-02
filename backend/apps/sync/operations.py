@@ -16,9 +16,6 @@ from rest_framework.exceptions import APIException, NotFound
 
 from apps.accounts.models import User
 from apps.core.exceptions import DomainError, describe_exception
-from apps.progression.models import RewardKind
-from apps.progression.selectors import completion_reward
-from apps.progression.serializers import RewardSummarySerializer
 from apps.sync.models import OperationStatus, OperationType, SyncOperation
 from apps.tasks.completion import (
     CompletionRequest,
@@ -56,9 +53,6 @@ class OperationOutcome:
     status: OperationStatus
     entity: dict[str, Any] | None = None
     error: dict[str, Any] | None = None
-    # Server-confirmed reward (or reversal) for occurrence operations. Stored with the
-    # result, so a replayed operation reports the same reward instead of a new one.
-    rewards: dict[str, Any] | None = None
 
     def as_result(self, operation_id: UUID) -> dict[str, Any]:
         return {
@@ -66,7 +60,6 @@ class OperationOutcome:
             "status": self.status,
             "entity": self.entity,
             "error": self.error,
-            "rewards": self.rewards,
         }
 
 
@@ -158,13 +151,8 @@ def _validated(serializer_class: type[serializers.Serializer[None]], payload: An
     return serializer.validated_data
 
 
-def _applied(entity: dict[str, Any], rewards: dict[str, Any] | None = None) -> OperationOutcome:
-    return OperationOutcome(OperationStatus.APPLIED, entity=dict(entity), rewards=rewards)
-
-
-def _reward_payload(completion_id: UUID | None, kind: RewardKind) -> dict[str, Any] | None:
-    grant = None if completion_id is None else completion_reward(completion_id, kind)
-    return None if grant is None else dict(RewardSummarySerializer(grant).data)
+def _applied(entity: dict[str, Any]) -> OperationOutcome:
+    return OperationOutcome(OperationStatus.APPLIED, entity=dict(entity))
 
 
 def _locked_owned_task(context: SyncContext, task_id: UUID) -> Task:
@@ -237,20 +225,13 @@ def _complete_occurrence(context: SyncContext, payload: dict[str, Any]) -> Opera
             completed_at=request.get("completed_at"),
         ),
     )
-    return _applied(
-        _serialize_occurrence(context, result.occurrence),
-        _reward_payload(result.completion.id, RewardKind.GRANT),
-    )
+    return _applied(_serialize_occurrence(context, result.occurrence))
 
 
 def _reopen_occurrence(context: SyncContext, payload: dict[str, Any]) -> OperationOutcome:
     request = _validated(OccurrenceReferencePayload, payload)
     result = reopen_occurrence(context.user, request["reference"])
-    completion_id = None if result.completion is None else result.completion.id
-    return _applied(
-        _serialize_occurrence(context, result.occurrence),
-        _reward_payload(completion_id, RewardKind.REVERSAL),
-    )
+    return _applied(_serialize_occurrence(context, result.occurrence))
 
 
 HANDLERS: dict[OperationType, Callable[[SyncContext, dict[str, Any]], OperationOutcome]] = {

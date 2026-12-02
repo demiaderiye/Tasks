@@ -16,8 +16,8 @@ export default function LoginScreen() {
   const login = useLogin();
   return (
     <Screen edges={['top', 'bottom']}>
-      <Text style={styles.title}>Task RPG</Text>
-      <Text style={styles.subtitle}>Sign in to continue your quest.</Text>
+      <Text style={styles.title}>Task App</Text>
+      <Text style={styles.subtitle}>Sign in to plan and finish your tasks.</Text>
       <AuthForm
         schema={loginSchema}
         defaultValues={{ email: '', password: '' }}

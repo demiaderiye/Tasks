@@ -4,8 +4,8 @@ import pytest
 from django.db import IntegrityError, transaction
 from django.urls import reverse
 
+from apps.tasks import completion as completion_module
 from apps.tasks.completion import CompletionRequest, complete_occurrence, reopen_occurrence
-from apps.tasks.events import task_completed, task_completion_reopened
 from apps.tasks.models import CompletionSource, TaskCompletion
 from apps.tasks.services import set_task_archived
 from tests.conftest import NOW, TODAY
@@ -202,95 +202,49 @@ class TestReopen:
         assert response.json()["error"]["code"] == "occurrence_missed"
 
 
-@pytest.fixture
-def received_events():
-    """Events in dispatch order as ``(kind, event)`` pairs."""
-    received = []
+class TestCompletionCycles:
+    """One row per complete → reopen cycle; history is never rewritten."""
 
-    def on_completed(sender, event, **kwargs):
-        received.append(("completed", event))
-
-    def on_reopened(sender, event, **kwargs):
-        received.append(("reopened", event))
-
-    task_completed.connect(on_completed)
-    task_completion_reopened.connect(on_reopened)
-    yield received
-    task_completed.disconnect(on_completed)
-    task_completion_reopened.disconnect(on_reopened)
-
-
-class TestCompletionEventContract:
-    """The relationship the reward ledger relies on (see apps/tasks/events.py)."""
-
-    def test_each_cycle_has_its_own_completion_and_one_event_per_transition(
-        self, user, today_occurrence, received_events
-    ):
+    def test_each_cycle_has_its_own_completion(self, user, today_occurrence):
         first = complete_occurrence(user, CompletionRequest(today_occurrence.id))
-        complete_occurrence(user, CompletionRequest(today_occurrence.id))  # retry: no event
+        retry = complete_occurrence(user, CompletionRequest(today_occurrence.id))
         reopen = reopen_occurrence(user, today_occurrence.id)
-        reopen_occurrence(user, today_occurrence.id)  # already open: no event
+        reopen_occurrence(user, today_occurrence.id)  # already open: no-op
         second = complete_occurrence(user, CompletionRequest(today_occurrence.id))
 
-        assert [kind for kind, _ in received_events] == ["completed", "reopened", "completed"]
-        first_id = first.completion.id
-        assert received_events[0][1].completion_id == first_id
-        assert received_events[1][1].completion_id == first_id
+        assert retry.completion.id == first.completion.id
+        assert retry.created is False
         assert reopen.completion is not None
-        assert reopen.completion.id == first_id
+        assert reopen.completion.id == first.completion.id
         # Re-completing creates a new row instead of reactivating the reopened one.
-        assert second.completion.id != first_id
-        assert received_events[2][1].completion_id == second.completion.id
-        first_row = TaskCompletion.objects.get(pk=first_id)
-        assert first_row.reopened_at is not None
-
-    def test_event_carries_the_reward_inputs(self, user, today_occurrence, received_events):
-        complete_occurrence(user, CompletionRequest(today_occurrence.id))
-
-        event = received_events[0][1]
-        task = today_occurrence.task
-        assert event.occurrence_key == today_occurrence.id
-        assert event.task_id == task.id
-        assert event.user_id == user.id
-        assert event.difficulty == task.difficulty
-        assert event.category_id == task.category_id
-        assert event.completed_at == NOW
+        assert second.completion.id != first.completion.id
+        assert TaskCompletion.objects.get(pk=first.completion.id).reopened_at is not None
+        assert TaskCompletion.objects.count() == 2
 
     def test_reopening_an_open_occurrence_reports_no_completion(self, user, today_occurrence):
         result = reopen_occurrence(user, today_occurrence.id)
 
         assert result.completion is None
 
-    def test_events_are_dispatched_inside_the_completion_transaction(self, user, today_occurrence):
-        # A failing receiver must undo the completion, so a consumer such as the reward
-        # ledger can never miss a completion that was committed.
-        def failing_receiver(sender, event, **kwargs):
-            raise RuntimeError("consumer failed")
+    def test_streak_update_commits_or_rolls_back_with_the_completion(
+        self, user, today_occurrence, monkeypatch
+    ):
+        def failing_update(*args, **kwargs):
+            raise RuntimeError("streak update failed")
 
-        task_completed.connect(failing_receiver)
-        try:
-            with pytest.raises(RuntimeError):
-                complete_occurrence(user, CompletionRequest(today_occurrence.id))
-        finally:
-            task_completed.disconnect(failing_receiver)
+        monkeypatch.setattr(completion_module, "record_longest_streaks", failing_update)
+
+        with pytest.raises(RuntimeError):
+            complete_occurrence(user, CompletionRequest(today_occurrence.id))
 
         assert not TaskCompletion.objects.exists()
 
-    def test_failing_reopen_receiver_keeps_the_completion_active(self, user, today_occurrence):
-        completion = complete_occurrence(user, CompletionRequest(today_occurrence.id)).completion
+    def test_responses_carry_only_task_data(self, auth_client, today_occurrence):
+        completed = auth_client.post(complete_url(today_occurrence)).json()
+        reopened = auth_client.post(reopen_url(today_occurrence)).json()
 
-        def failing_receiver(sender, event, **kwargs):
-            raise RuntimeError("consumer failed")
-
-        task_completion_reopened.connect(failing_receiver)
-        try:
-            with pytest.raises(RuntimeError):
-                reopen_occurrence(user, today_occurrence.id)
-        finally:
-            task_completion_reopened.disconnect(failing_receiver)
-
-        completion.refresh_from_db()
-        assert completion.reopened_at is None
+        assert set(completed) == {"completion", "occurrence"}
+        assert set(reopened) == {"occurrence"}
 
 
 class TestConstraints:

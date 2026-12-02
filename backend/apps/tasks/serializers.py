@@ -7,7 +7,6 @@ from rest_framework import serializers
 
 from apps.accounts.models import User
 from apps.accounts.request_user import authenticated_user
-from apps.progression.serializers import RewardSummarySerializer
 from apps.tasks import config
 from apps.tasks.models import Task, TaskCategory, TaskCompletion, TaskPriority, TaskSchedule
 from apps.tasks.occurrence_state import OccurrenceState
@@ -360,14 +359,24 @@ class CompleteOccurrenceSerializer(serializers.Serializer[None]):
 class CompletionResponseSerializer(serializers.Serializer[dict[str, Any]]):
     completion = CompletionSerializer()
     occurrence = OccurrenceSerializer()
-    rewards = RewardSummarySerializer(
-        allow_null=True,
-        help_text="The reward granted for this completion; null without a character.",
-    )
 
 
 class ReopenResponseSerializer(serializers.Serializer[dict[str, Any]]):
     occurrence = OccurrenceSerializer()
-    rewards = RewardSummarySerializer(
-        allow_null=True, help_text="The reversal of the reopened completion's reward, if any."
-    )
+
+
+class StreakStatusSerializer(serializers.Serializer[Any]):
+    current = serializers.IntegerField()
+    longest = serializers.IntegerField()
+
+
+class TaskStreakSerializer(serializers.Serializer[Any]):
+    task_id = serializers.UUIDField()
+    task_title = serializers.CharField()
+    current = serializers.IntegerField(source="status.current")
+    longest = serializers.IntegerField(source="status.longest")
+
+
+class StreakSummarySerializer(serializers.Serializer[Any]):
+    daily = StreakStatusSerializer()
+    tasks = TaskStreakSerializer(many=True)

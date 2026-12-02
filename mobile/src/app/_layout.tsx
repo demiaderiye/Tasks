@@ -74,12 +74,6 @@ function SessionNavigator() {
           <Stack.Screen name="tasks/[id]/index" options={{ title: 'Task' }} />
           <Stack.Screen name="tasks/[id]/edit" options={{ title: 'Edit task' }} />
           <Stack.Screen name="categories" options={{ title: 'Categories' }} />
-          <Stack.Screen name="character/allocate" options={{ title: 'Allocate points' }} />
-          <Stack.Screen name="character/rewards" options={{ title: 'Reward history' }} />
-          <Stack.Screen name="character/skills" options={{ title: 'Skills' }} />
-          <Stack.Screen name="character/inventory" options={{ title: 'Equipment' }} />
-          <Stack.Screen name="character/chests" options={{ title: 'Chests' }} />
-          <Stack.Screen name="character/appearance" options={{ title: 'Appearance' }} />
         </Stack.Protected>
         <Stack.Protected guard={status === 'signedOut'}>
           <Stack.Screen name="login" options={{ headerShown: false }} />

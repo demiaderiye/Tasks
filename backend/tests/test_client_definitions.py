@@ -19,7 +19,14 @@ def test_rendering_uses_the_backend_values():
     assert "export const TASK_DIFFICULTY_MAX = 5;" in rendered
     assert "export const FREQUENCIES = ['daily', 'weekly', 'monthly'] as const;" in rendered
     assert "export const PRIORITIES = [1, 2, 3, 4] as const;" in rendered
-    assert "  'charisma',\n] as const;" in rendered  # long lists wrap like Prettier
+
+
+def test_long_lists_wrap_like_prettier():
+    # No current list is long enough; a future one must still pass the app's format check.
+    words = [f"identifier_{n}" for n in range(8)]
+    long_list = client_definitions._Constant("LONG", words, "a test")
+
+    assert client_definitions._render(long_list).endswith("  'identifier_7',\n] as const;")
 
 
 def test_check_reports_a_stale_file(tmp_path, monkeypatch):

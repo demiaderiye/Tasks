@@ -1,37 +1,24 @@
-"""Task and daily streaks over real schedules, with milestone rewards through the ledger."""
+"""Task and daily streaks over real schedules, completions and longest-streak records."""
 
 from dataclasses import replace
-from datetime import date, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 
 import pytest
 from django.urls import reverse
 
-from apps.progression import streaks
-from apps.progression.config import RULESET_V2
-from apps.progression.models import Character, RewardGrant, RewardKind, RewardSource, StreakRecord
 from apps.tasks.completion import CompletionRequest, complete_occurrence, reopen_occurrence
-from apps.tasks.models import Task
+from apps.tasks.models import StreakKind, StreakRecord, Task
 from apps.tasks.services import recurrence_input_from_schedule, set_task_archived, update_task
+from apps.tasks.streaks import streak_summary
 from tests.conftest import NOW, TODAY
-from tests.factories import (
-    BASE_TASK_INPUT,
-    daily,
-    make_character,
-    make_task,
-    occurrence_key,
-    weekly,
-)
+from tests.factories import BASE_TASK_INPUT, daily, make_task, occurrence_key, weekly
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("frozen_time")]
-
-MEDIUM = RULESET_V2.task_rewards_by_difficulty[3]
-TASK_3 = RULESET_V2.task_streak_milestones[0]
-DAILY_3 = RULESET_V2.daily_streak_milestones[0]
 
 
 @pytest.fixture
 def at(frozen_time):
-    """Move the clock to noon (15:00 UTC) of TODAY + offset days."""
+    """Move the clock to 15:00 UTC of TODAY + offset days."""
 
     def move(offset: int) -> date:
         frozen_time.move_to(NOW + timedelta(days=offset))
@@ -40,52 +27,32 @@ def at(frozen_time):
     return move
 
 
-@pytest.fixture
-def character(user, at):
-    at(-30)
-    character = make_character(user)
-    at(0)
-    return character
+def complete(user, task, day, completed_at=None):
+    request = CompletionRequest(occurrence_key(task, day), completed_at=completed_at)
+    return complete_occurrence(user, request)
 
 
-def complete(user, task, day):
-    return complete_occurrence(user, CompletionRequest(occurrence_key(task, day))).completion
+def task_streak(user, task):
+    return next(entry.status for entry in streak_summary(user).tasks if entry.task_id == task.id)
 
 
-def milestone_keys(character) -> list[str]:
-    return sorted(
-        RewardGrant.objects.filter(
-            character=character,
-            source_type=RewardSource.STREAK_MILESTONE,
-            kind=RewardKind.GRANT,
-            reversal__isnull=True,
-        ).values_list("source_key", flat=True)
-    )
+def recorded_longest(user, kind, task=None):
+    return StreakRecord.objects.get(user=user, kind=kind, task=task).longest
 
 
 class TestTaskStreaks:
-    def test_three_days_in_a_row_pay_each_milestone_once(self, user, character, at):
+    def test_consecutive_daily_instances_count(self, user, at):
         at(-5)
-        task = make_task(user, difficulty=3, recurrence=daily(TODAY - timedelta(days=5)))
+        task = make_task(user, recurrence=daily(TODAY - timedelta(days=5)))
         for offset in (-2, -1, 0):
             complete(user, task, at(offset))
 
-        start = (TODAY - timedelta(days=2)).isoformat()
-        assert milestone_keys(character) == [f"daily:{start}:3", f"task:{task.id}:{start}:3"]
-        character.refresh_from_db()
-        assert character.gold == 3 * MEDIUM.gold + TASK_3.gold + DAILY_3.gold
+        status = task_streak(user, task)
 
-    def test_re_evaluating_does_not_pay_again(self, user, character, at):
-        at(-2)
-        task = make_task(user, recurrence=daily(TODAY - timedelta(days=2)))
-        for offset in (-2, -1, 0):
-            completion = complete(user, task, at(offset))
+        assert (status.current, status.longest) == (3, 3)
+        assert recorded_longest(user, StreakKind.TASK, task) == 3
 
-        streaks.evaluate_streaks(Character.objects.get(), RULESET_V2, task.id, completion.id)
-
-        assert len(milestone_keys(character)) == 2
-
-    def test_selected_weekdays_do_not_break_on_off_days(self, user, character, at):
+    def test_selected_weekdays_do_not_break_on_off_days(self, user, at):
         # TODAY is Thursday Nov 12; Mon/Wed/Fri instances: Nov 6 (Fri), 9 (Mon), 11 (Wed).
         at(-7)
         task = make_task(user, recurrence=weekly(TODAY - timedelta(days=7), (0, 2, 4)))
@@ -93,23 +60,50 @@ class TestTaskStreaks:
             complete(user, task, at(offset))
         at(0)  # Thursday: no instance today
 
-        daily_status, per_task = streaks.streak_summary(Character.objects.get(), RULESET_V2)
+        summary = streak_summary(user)
 
-        assert per_task[0].status.current == 3
-        assert daily_status.current == 3  # days without tasks are neutral
+        assert summary.tasks[0].status.current == 3
+        assert summary.daily.current == 3  # days without tasks are neutral
 
-    def test_a_missed_instance_breaks_the_streak(self, user, character, at):
+    def test_weekly_task_counts_weeks_in_a_row(self, user, at):
+        at(-21)
+        task = make_task(user, recurrence=weekly(TODAY - timedelta(days=21), (3,)))  # Thursdays
+        for offset in (-21, -14, -7, 0):
+            complete(user, task, at(offset))
+
+        assert task_streak(user, task).current == 4
+
+    def test_interval_recurrence_counts_its_own_instances(self, user, at):
+        # Every other day: Nov 6, 8, 10, 12. The days in between are not instances.
+        at(-6)
+        task = make_task(user, recurrence=daily(TODAY - timedelta(days=6), interval=2))
+        for offset in (-6, -4, -2, 0):
+            complete(user, task, at(offset))
+
+        assert task_streak(user, task).current == 4
+
+    def test_a_missed_instance_breaks_the_streak(self, user, at):
         at(-3)
         task = make_task(user, recurrence=daily(TODAY - timedelta(days=3)))
         complete(user, task, at(-3))
         complete(user, task, at(-1))  # -2 missed
 
-        _, per_task = streaks.streak_summary(Character.objects.get(), RULESET_V2)
+        status = task_streak(user, task)
 
-        assert per_task[0].status.current == 1
-        assert per_task[0].status.longest == 1
+        assert (status.current, status.longest) == (1, 1)
 
-    def test_streak_continues_across_a_schedule_revision(self, user, character, at):
+    def test_longest_outlives_a_broken_streak(self, user, at):
+        at(-6)
+        task = make_task(user, recurrence=daily(TODAY - timedelta(days=6)))
+        for offset in (-6, -5, -4):
+            complete(user, task, at(offset))
+        complete(user, task, at(-2))  # -3 missed
+
+        status = task_streak(user, task)
+
+        assert (status.current, status.longest) == (1, 3)
+
+    def test_streak_continues_across_a_schedule_revision(self, user, at):
         at(-4)
         task = make_task(user, recurrence=daily(TODAY - timedelta(days=4)))
         for offset in (-4, -3, -2):
@@ -126,42 +120,45 @@ class TestTaskStreaks:
         )
         complete(user, task, at(-1))  # version 2 (new due time) still generates the date
 
-        _, per_task = streaks.streak_summary(Character.objects.get(), RULESET_V2)
+        assert task_streak(user, task).current == 4
 
-        assert per_task[0].status.current == 4
-
-    def test_reopening_reverses_the_milestone_it_reached(self, user, character, at):
-        at(-2)
-        task = make_task(user, recurrence=daily(TODAY - timedelta(days=2)))
-        for offset in (-2, -1):
-            complete(user, task, at(offset))
-        complete(user, task, at(0))
-
-        reopen_occurrence(user, occurrence_key(task, TODAY))
-
-        assert milestone_keys(character) == []
-        reversed_milestones = RewardGrant.objects.filter(
-            kind=RewardKind.REVERSAL, source_type=RewardSource.STREAK_MILESTONE
-        )
-        assert reversed_milestones.count() == 2
-        record = StreakRecord.objects.get(character=character, task=task)
-        assert record.longest == 3  # a historical achievement is kept
-
-    def test_rebuilding_after_a_reopen_pays_again_once(self, user, character, at):
+    def test_reopening_lowers_the_current_streak_but_keeps_the_record(self, user, at):
         at(-2)
         task = make_task(user, recurrence=daily(TODAY - timedelta(days=2)))
         for offset in (-2, -1, 0):
             complete(user, task, at(offset))
+
         reopen_occurrence(user, occurrence_key(task, TODAY))
 
-        complete(user, task, TODAY)
+        status = task_streak(user, task)
+        assert status.current == 2  # today is open again: neither counts nor breaks
+        assert status.longest == 3  # a historical achievement is kept
+        assert recorded_longest(user, StreakKind.TASK, task) == 3
 
-        assert len(milestone_keys(character)) == 2
-        assert RewardGrant.objects.filter(source_type=RewardSource.STREAK_MILESTONE).count() == 6
+    def test_retrying_a_completion_changes_nothing(self, user, at):
+        at(-1)
+        task = make_task(user, recurrence=daily(TODAY - timedelta(days=1)))
+        complete(user, task, at(-1))
+        complete(user, task, at(0))
+
+        retry = complete(user, task, TODAY)
+
+        assert retry.created is False
+        assert task_streak(user, task).current == 2
+        assert StreakRecord.objects.filter(user=user).count() == 2  # one task, one daily
+
+    def test_one_time_and_archived_tasks_have_no_task_streak(self, user, at):
+        at(-1)
+        recurring = make_task(user, title="Read", recurrence=daily(TODAY - timedelta(days=1)))
+        archived = make_task(user, title="Old", recurrence=daily(TODAY - timedelta(days=1)))
+        make_task(user, title="One-off", due_date=TODAY)
+        set_task_archived(archived, archived=True)
+
+        assert [entry.task_id for entry in streak_summary(user).tasks] == [recurring.id]
 
 
 class TestDailyStreaks:
-    def test_a_day_counts_only_when_every_task_is_done(self, user, character, at):
+    def test_a_day_counts_only_when_every_task_is_done(self, user, at):
         at(-1)
         first = make_task(user, recurrence=daily(TODAY - timedelta(days=1)))
         second = make_task(user, recurrence=daily(TODAY - timedelta(days=1)))
@@ -169,14 +166,13 @@ class TestDailyStreaks:
         complete(user, second, TODAY - timedelta(days=1))
         complete(user, first, at(0))
 
-        daily_status, _ = streaks.streak_summary(Character.objects.get(), RULESET_V2)
-        assert daily_status.current == 1  # yesterday perfect; today still open
+        assert streak_summary(user).daily.current == 1  # yesterday perfect; today still open
 
         complete(user, second, TODAY)
-        daily_status, _ = streaks.streak_summary(Character.objects.get(), RULESET_V2)
-        assert daily_status.current == 2
+        assert streak_summary(user).daily.current == 2
+        assert recorded_longest(user, StreakKind.DAILY) == 2
 
-    def test_a_late_completion_does_not_repair_the_day(self, user, character, at):
+    def test_a_late_completion_does_not_repair_the_day(self, user, at):
         at(-2)
         overdue = make_task(user, due_date=TODAY - timedelta(days=1))
         steady = make_task(user, recurrence=daily(TODAY - timedelta(days=2)))
@@ -185,11 +181,9 @@ class TestDailyStreaks:
         complete(user, steady, at(0))
         complete(user, overdue, TODAY - timedelta(days=1))  # done a day late
 
-        daily_status, _ = streaks.streak_summary(Character.objects.get(), RULESET_V2)
+        assert streak_summary(user).daily.current == 1  # yesterday failed; only today counts
 
-        assert daily_status.current == 1  # yesterday failed; only today counts
-
-    def test_archiving_an_unfinished_task_does_not_buy_a_perfect_day(self, user, character, at):
+    def test_archiving_an_unfinished_task_does_not_buy_a_perfect_day(self, user, at):
         at(-1)
         kept = make_task(user, recurrence=daily(TODAY - timedelta(days=1)))
         dropped = make_task(user, recurrence=daily(TODAY - timedelta(days=1)))
@@ -199,34 +193,58 @@ class TestDailyStreaks:
 
         set_task_archived(dropped, archived=True)  # today's instance left undone
 
-        daily_status, _ = streaks.streak_summary(Character.objects.get(), RULESET_V2)
-        assert daily_status.current == 1
+        assert streak_summary(user).daily.current == 1
 
-    def test_days_without_tasks_are_neutral(self, user, character, at):
+    def test_days_without_tasks_are_neutral(self, user, at):
         at(-14)
         task = make_task(user, recurrence=weekly(TODAY - timedelta(days=14), (3,)))  # Thursdays
         for offset in (-14, -7, 0):
             complete(user, task, at(offset))
 
-        daily_status, _ = streaks.streak_summary(Character.objects.get(), RULESET_V2)
+        assert streak_summary(user).daily.current == 3
 
-        assert daily_status.current == 3
+    def test_no_tasks_means_no_streak(self, user):
+        summary = streak_summary(user)
+
+        assert (summary.daily.current, summary.daily.longest, summary.tasks) == (0, 0, [])
+
+    def test_the_day_ends_at_midnight_in_the_users_timezone(self, user, at):
+        user.settings.timezone = "America/Los_Angeles"
+        user.settings.save()
+        at(-2)
+        task = make_task(user, recurrence=daily(TODAY - timedelta(days=2)))
+        at(0)  # 15:00 UTC = 07:00 in Los Angeles, still Nov 12 there
+        yesterday = TODAY - timedelta(days=1)
+        # 22:30 on Nov 11 in Los Angeles is already Nov 12 in UTC, yet on time locally.
+        complete(user, task, yesterday, completed_at=datetime(2026, 11, 12, 6, 30, tzinfo=UTC))
+
+        assert streak_summary(user).daily.current == 1
 
 
 class TestStreakApi:
-    def test_summary_lists_daily_and_recurring_task_streaks(self, user, auth_client, character, at):
+    def test_summary_lists_daily_and_recurring_task_streaks(self, user, auth_client, at):
         at(-1)
         task = make_task(user, title="Read", recurrence=daily(TODAY - timedelta(days=1)))
         make_task(user, title="One-off", due_date=TODAY)
         complete(user, task, at(-1))
         at(0)
 
-        body = auth_client.get(reverse("character-streaks")).json()
+        response = auth_client.get(reverse("streaks"))
 
-        assert body["daily"]["current"] == 1  # yesterday perfect; today still open
-        assert [t["task_title"] for t in body["tasks"]] == ["Read"]
-        assert body["tasks"][0]["current"] == 1
-        assert body["tasks"][0]["next_milestone"] == {"length": 3, "gold": TASK_3.gold}
+        assert response.status_code == 200
+        assert response.json() == {
+            "daily": {"current": 1, "longest": 1},  # yesterday perfect; today still open
+            "tasks": [{"task_id": str(task.id), "task_title": "Read", "current": 1, "longest": 1}],
+        }
 
-    def test_requires_a_character(self, auth_client):
-        assert auth_client.get(reverse("character-streaks")).status_code == 404
+    def test_only_the_users_own_tasks_are_listed(self, user, other_client, at):
+        at(-1)
+        task = make_task(user, recurrence=daily(TODAY - timedelta(days=1)))
+        complete(user, task, at(-1))
+
+        body = other_client.get(reverse("streaks")).json()
+
+        assert body == {"daily": {"current": 0, "longest": 0}, "tasks": []}
+
+    def test_requires_authentication(self, api_client):
+        assert api_client.get(reverse("streaks")).status_code == 401

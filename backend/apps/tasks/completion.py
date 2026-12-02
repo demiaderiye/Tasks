@@ -1,7 +1,9 @@
 """Completing and reopening (virtual) occurrences.
 
 Both operations are idempotent by meaning: completing a completed instance returns the
-existing completion, reopening an open one is a no-op. With the task row lock and the
+existing completion, reopening an open one is a no-op. Completing also raises the user's
+longest-streak records in the same transaction; reopening never lowers them (they are
+historical achievements). With the task row lock and the
 partial unique index on ``(task, occurrence_key)``, a retried, concurrent or
 other-device request can never create a second active completion for an instance.
 
@@ -21,7 +23,6 @@ from rest_framework.exceptions import NotFound
 
 from apps.accounts.models import User
 from apps.tasks import config
-from apps.tasks.events import publish_completed, publish_reopened
 from apps.tasks.exceptions import InvalidCompletionTimeError, OccurrenceNotCompletableError
 from apps.tasks.models import CompletionSource, Task, TaskCompletion
 from apps.tasks.occurrence_state import OccurrenceFacts, completion_blocker
@@ -33,6 +34,7 @@ from apps.tasks.occurrences import (
     resolve_occurrence_key,
 )
 from apps.tasks.scheduling import local_today, timeline_for
+from apps.tasks.streaks import record_longest_streaks
 from apps.tasks.timeline import Instance, TaskTimeline
 
 
@@ -87,7 +89,7 @@ def complete_occurrence(user: User, request: CompletionRequest) -> CompletionRes
             completed_at=completed_at,
             source=request.source,
         )
-        publish_completed(completion, str(key))
+        record_longest_streaks(user, task.id)
     return CompletionResult(completion, _occurrence(user, task, key), created=True)
 
 
@@ -110,10 +112,8 @@ def reopen_occurrence(user: User, occurrence: str) -> ReopenResult:
                 code="occurrence_cancelled",
             )
         _ensure_completable(task, timeline, instance, today)
-        now = timezone.now()
-        completion.reopened_at = now
+        completion.reopened_at = timezone.now()
         completion.save(update_fields=["reopened_at", "updated_at"])
-        publish_reopened(completion, str(key), now)
     return ReopenResult(_occurrence(user, task, key), completion=completion)
 
 

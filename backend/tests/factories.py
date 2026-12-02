@@ -4,9 +4,6 @@ from datetime import date
 import factory
 
 from apps.accounts.models import User, UserSettings
-from apps.progression.classes import CharacterClass
-from apps.progression.models import Character
-from apps.progression.services import CharacterCreation, create_character
 from apps.tasks.models import Task, TaskCategory, TaskPriority
 from apps.tasks.recurrence import Frequency
 from apps.tasks.services import ClientIdentifiers, RecurrenceInput, TaskInput, create_task
@@ -67,13 +64,6 @@ def daily(start: date, **overrides: object) -> RecurrenceInput:
 def weekly(start: date, weekdays: tuple[int, ...], **overrides: object) -> RecurrenceInput:
     pattern = RecurrenceInput(Frequency.WEEKLY, start_date=start, weekdays=weekdays)
     return replace(pattern, **overrides)
-
-
-def make_character(
-    user: User, character_class: CharacterClass = CharacterClass.FIGHTER, name: str = "Aria"
-) -> Character:
-    """Create a character through the real service (attributes from the class)."""
-    return create_character(user, CharacterCreation(name, character_class)).character
 
 
 def occurrence_key(task: Task, day: date | None = None, *, segment: int = 1) -> str:

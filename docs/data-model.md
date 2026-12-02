@@ -11,14 +11,8 @@ Task 1─* TaskSchedule                      (ordered versions, exactly one curr
 Task 1─* TaskCompletion *─1 TaskSchedule   (append-only; version that generated it)
 Task 1─* LegacyTaskOccurrence              (frozen pre-refactor rows, old-ID resolution)
 Occurrences are virtual: computed from schedule versions, never stored.
+User 1─* StreakRecord *─0..1 Task          (longest run per streak; current is derived)
 User 1─* SyncOperation                     (idempotency log)
-
-User 1─* Character (≤1 active) 1─1 CharacterAttributes
-Character 1─* SkillProgress
-Character 1─* RewardGrant 1─* RewardSkillXp  (append-only ledger)
-RewardGrant *─0..1 TaskCompletion           (≤1 grant + ≤1 reversal per completion)
-RewardGrant (reversal) 1─1 RewardGrant (grant it reverses)
-TaskCategory 1─* CategorySkill              (skills a category trains)
 ```
 
 ## accounts
@@ -37,31 +31,16 @@ TaskCategory 1─* CategorySkill              (skills a category trains)
 | `TaskSchedule` | `task`, `version`, `kind` (`one_time`/`recurring`), `timezone`, `due_time?`, `due_date?` (one-time), `frequency`/`interval`/`weekdays[]`/`month_day?`/`start_date`/`end_date?` (recurring), `effective_from`, `effective_until?`, `created_at` | Unique `(task, version)`; partial unique `(task) WHERE effective_until IS NULL` (one current); **exclusion constraint**: `daterange(effective_from, effective_until, '[)')` never overlaps per task (btree_gist); fields must match kind; interval 1–99, end ≥ start, weekly weekdays, monthly day. Immutable except `effective_until`. |
 | `TaskCompletion` | `task`, `schedule`, `occurrence_key` (`YYYY-MM-DD` or `undated:<segment>`), `scheduled_for?`, `completed_at`, `source` (`online`/`offline_sync`), `reopened_at?`, `legacy_occurrence?` | Partial unique `(task, occurrence_key) WHERE reopened_at IS NULL` — one active completion per logical instance. Indexes `(task, scheduled_for)`, `updated_at`. |
 | `LegacyTaskOccurrence` | `task`, `scheduled_for?`, `due_at?`, `is_cancelled` | Frozen rows from before virtual occurrences; resolve IDs older clients still send. Only written by the old-client alias shim. |
+| `StreakRecord` | `user`, `kind` (`task`/`daily`), `task?`, `longest`, `longest_reached_on?`, `updated_at` | Unique `(user, kind, task)` with NULLs not distinct; task set ⇔ kind `task`. Raised (never lowered) in the completion transaction; current streaks are derived, never stored. |
+
+`Task.archived_at` (set when archived, cleared on restore) tells daily streaks which days
+an archived task still counted for.
 
 ## sync
 
 | Model | Key fields | Constraints |
 |---|---|---|
 | `SyncOperation` | `user`, `operation_id` (client UUID), `operation_type`, `status`, `result` (JSON) | Unique `(user, operation_id)`. |
-
-## progression
-
-| Model | Key fields | Constraints / indexes |
-|---|---|---|
-| `Character` | `id` (UUID, client may supply), `user`, `name`, `character_class`, `is_active`, `ruleset_version`, `level`, `highest_level`, `total_xp`, `gold`, `unspent_attribute_points`, `appearance` (JSON art layer → option or null, plus `hair_color`; version 2), `appearance_version` | Partial unique `(user) WHERE is_active`; checks: XP ≥ 0, gold ≥ 0, `1 ≤ level ≤ highest_level`, class in catalog, non-empty name. |
-| `CharacterAttributes` | `character` (PK, 1:1), `strength`, `dexterity`, `vitality`, `intelligence`, `wisdom`, `charisma` | Each ≥ 1. Base values only; equipment bonuses, effective values and combat stats are derived on read. |
-| `SkillProgress` | `character`, `skill`, `total_xp` | Unique `(character, skill)`; XP ≥ 0; skill in catalog. Level derived from XP. Rows created on first reward. |
-| `RewardGrant` | `character`, `kind` (`grant`/`reversal`/`spend`), `source_type` (`task_completion`/`streak_milestone`/`chest_opening`), `source_key`, `task_completion?`, `chest_opening?` (1:1), `reverses?` (1:1 self), `ruleset_version`, `character_xp`, `gold` (signed), `bonus_gold`, `return_bonus?`, `level_before`, `level_after`, `attribute_points_awarded`, `created_at` | Partial unique `(task_completion, source_type, source_key, kind)`; task source ⇒ completion set; milestone ⇒ completion + key; chest source ⇒ `spend` with an opening; bonus gold ⇒ bonus set; grant ⇒ amounts ≥ 0; reversal ⇒ amounts ≤ 0 and `reverses` set; spend ⇒ gold < 0, no XP. Index `(character, -created_at)`. FKs to completions use `RESTRICT`. |
-| `RewardSkillXp` | `grant`, `skill`, `skill_xp` (signed) | Unique `(grant, skill)`. |
-| `CategorySkill` | `category`, `skill` | Unique `(category, skill)`; cascades with the category. Only active skills can be newly mapped (validated by the serializer). |
-| `InventoryItem` | `id`, `character`, `item_key`, `quantity`, `stackable` (copied from the item), `equipped_slot` (`""` = not equipped; main_hand, off_hand, head, chest, hands, waist, legs, feet, back, accessory), `source` (`starting_kit`/`chest`). Outfit pieces are ordinary items (no separate entitlement table). | Quantity ≥ 1; non-stackable ⇒ quantity 1; stacks never equipped; partial unique one stack per `(character, item_key)`; partial unique one item per `(character, equipped_slot)`. |
-| `ChestOpening` | `id` (client `opening_id`), `character`, `chest_key`, `chest_version`, `gold_cost`, `created_at` | Chest key in catalog. The spend ledger entry points at it 1:1. Index `(character, -created_at)`. |
-| `ChestOpeningItem` | `opening`, `item_key`, `quantity` | Audit of what was rolled; quantity ≥ 1. |
-| `StreakRecord` | `character`, `kind` (`task`/`daily`), `task?`, `longest`, `longest_reached_on` | Unique `(character, kind, task)` with NULLs not distinct; task set ⇔ kind `task`. Current streaks are derived, never stored. |
-| `ReturnBonus` | `character`, `triggered_by` (1:1 completion, `RESTRICT`), `granted_at`, `expires_at`, multiplier numerator/denominator, `completions_total`, `completions_used`, `max_bonus_gold`, `bonus_gold_awarded` | Uses ≤ total; awarded ≤ cap; expires after granted. |
-
-`tasks.Task` gained `archived_at` (set when archived, cleared on restore) so daily streaks
-know which days an archived task still counted for.
 
 ## Decisions
 
@@ -83,37 +62,15 @@ know which days an archived task still counted for.
   version 1 describing its *current* schedule (earlier in-place rule edits were never
   stored and cannot be reconstructed); every completion kept its id, timestamps and
   reopen state and gained its key and date from the occurrence it was recorded against.
-- **Ledger-backed balances:** `Character.total_xp`/`gold` and `SkillProgress.total_xp`
-  are stored for cheap reads but always equal the sum of the character's `RewardGrant`
-  entries; tests assert this after every grant/reversal sequence.
-- **Catalog keys, not catalog tables:** items, chests, classes, skills and appearance
-  options are versioned code (`catalog.py`, `items.py`, `classes.py`); rows store keys and
-  DB check constraints keep them valid. Chest openings store the chest version and cost
-  they were bought at.
-- **Phase 3 migration (progression 0002–0005, tasks 0006):** schema, data and constraints
-  in separate steps; every Phase 2 row is kept. See docs/architecture.md §8 for the class,
-  attribute and skill mapping.
-- **Appearance is JSON, validated against generated art manifests:** no column per
-  layer; `appearance.validated_appearance` checks every choice against
-  `appearance_assets.py`, generated from the bundled art. Migration 0008 mapped the
-  version 1 placeholder choices onto the art (frozen mapping tables; build and
-  accessory had no art and were dropped). Outfit art is never stored in the appearance:
-  equipped items draw it at render time.
-- **Class outfit backfill:** migration 0009 adds the outfit item keys and the
-  hands/waist/back slots (choices only). Granting existing characters their outfit is
-  player-data DML, so it is the idempotent `manage.py backfill_class_outfits` command
-  (inventory service `grant_missing_class_outfit`): items already owned are skipped and
-  pieces are equipped only into empty slots; progression is untouched. (A draft migration
-  0010 did this; it was never shared, so it was removed on 2026-11-16 and the dev
-  database's applied-migration row deleted.)
-- **Data changes in migrations (audit 2026-11-16):** tasks 0004 and progression 0003,
-  0006 and 0008 are one-time format changes needed to evolve the schema and stay
-  migrations. Progression 0005 grants starting kits to pre-Phase-3 characters (player
-  data); it is kept unchanged because it is committed history, and it does nothing on a
-  fresh database. No migration seeds reference data: catalogs are code, so there is
-  nothing to synchronize into the database.
-- **Stored vs derived levels:** `Character.level` is stored (always the ruleset level for
-  `total_xp`); skill levels and all XP-within-level figures are derived on read.
+- **Retiring the RPG schema (tasks 0007–0008, 2026-12-02):** 0007 adds the user-keyed
+  `StreakRecord` (constraint names differ from the RPG table's, which can still exist on
+  a copied database). 0008 is a one-time format change for databases copied from the RPG
+  project: it carries each user's best longest-streak values over from the
+  character-keyed records and drops every `progression_*` table. On a fresh database it
+  does nothing. Irreversible on a copied database (unapplying is a no-op).
+- **Data changes in migrations:** tasks 0004 and 0008 are one-time format changes needed
+  to evolve the schema. No migration seeds reference data, and nothing writes data at
+  startup.
 
 ## Mobile SQLite cache
 
@@ -121,6 +78,6 @@ Mirrors the API shapes: `categories`, `tasks` (recurrence as JSON), `occurrences
 keyed by occurrence key (`completed_at` set + `completion_id` NULL = completed offline,
 not yet synced), `outbox`
 (queued operations, `in_flight` flag), `meta` (sync cursor, cached profile, read-only
-copies of the character sheet, catalog, inventory and streaks with their fetch time). Schema
+copy of the streak summary with its fetch time). The database file is `task-app.db`. Schema
 migrations use `PRAGMA user_version` (`mobile/src/storage/database.ts`). `tasks.updated_at`
 always holds the server's version stamp — the base for conflict detection.

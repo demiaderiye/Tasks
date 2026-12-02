@@ -1,14 +1,14 @@
 {
   "expo": {
-    "name": "Task RPG",
-    "slug": "task-rpg",
+    "name": "Task App",
+    "slug": "task-app",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.taskrpg.app"
+      "bundleIdentifier": "com.taskapp.app"
     },
     "android": {
       "adaptiveIcon": {
@@ -18,7 +18,7 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.taskrpg.app"
+      "package": "com.taskapp.app"
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -32,7 +32,7 @@
       "expo-asset",
       ["expo-notifications", { "color": "#5B4BDB" }]
     ],
-    "scheme": "taskrpg",
+    "scheme": "taskapp",
     "experiments": {
       "typedRoutes": true
     }

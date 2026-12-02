@@ -12,25 +12,20 @@ export const colors = {
   warningSurface: '#FFF7E6',
   warningBorder: '#F3D9A4',
   chip: '#ECEAFB',
-  /** Full-screen viewer backdrop and the text/icons on it. */
-  overlay: '#151826',
-  onOverlay: '#FFFFFF',
 } as const;
 
 export const spacing = { xxs: 2, xs: 4, sm: 8, md: 12, lg: 16, xl: 24 } as const;
 
-export const radius = { sm: 6, md: 10, lg: 16, pill: 999 } as const;
+export const radius = { md: 10, lg: 16, pill: 999 } as const;
 
 /** Type scale (sp). Prefer the `typography` roles below; use sizes for one-off emphasis. */
 export const fontSizes = {
   xs: 12,
   sm: 13,
-  md: 14,
   base: 15,
   lg: 16,
   xl: 17,
   xxl: 18,
-  display: 20,
   title: 22,
 } as const;
 
@@ -43,10 +38,10 @@ export const typography = {
   caption: { fontSize: fontSizes.sm },
 } as const;
 
-export const borderWidths = { thin: 1, medium: 2, thick: 3, accent: 4 } as const;
+export const borderWidths = { thin: 1, thick: 3 } as const;
 
-/** Opacity of interaction states (pressed, dimmed while busy, disabled, faded out). */
-export const opacity = { pressed: 0.8, dimmed: 0.6, disabled: 0.5, faded: 0.4 } as const;
+/** Opacity of interaction states (pressed, dimmed while busy, disabled). */
+export const opacity = { pressed: 0.8, dimmed: 0.6, disabled: 0.5 } as const;
 
 /** Category colors offered in the picker; the API accepts any #RRGGBB. */
 export const CATEGORY_COLORS = [

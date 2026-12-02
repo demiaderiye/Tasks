@@ -1,7 +1,7 @@
 /**
  * User-initiated task writes. Each command updates SQLite for immediate UI feedback and
  * queues the matching server operation in the same transaction, so the local change and
- * its pending sync can never diverge. Nothing here awards or computes rewards.
+ * its pending sync can never diverge.
  */
 import { randomUUID } from 'expo-crypto';
 import type { SQLiteDatabase } from 'expo-sqlite';

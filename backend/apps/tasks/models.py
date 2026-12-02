@@ -1,12 +1,12 @@
 """Task domain models.
 
-Ownership: every row is reachable from exactly one ``User`` (category/task directly;
-schedules/completions via task). UUID keys let the mobile client create tasks offline
-with stable identities.
+Ownership: every row is reachable from exactly one ``User`` (category/task/streak record
+directly; schedules/completions via task). UUID keys let the mobile client create tasks
+offline with stable identities.
 
 Scheduled occurrences are *virtual*: computed from ``TaskSchedule`` versions by
 ``apps.tasks.timeline``. Only meaningful state is stored: the task, each schedule
-revision, and completions (docs/architecture.md §3).
+revision, completions, and each streak's longest run (docs/architecture.md §3).
 
 Deletion: tasks are archived, never deleted, so completion history survives. Cascades
 only fire on account deletion, when the user's data is intentionally removed.
@@ -88,7 +88,7 @@ class Task(TimestampedModel):
     priority = models.PositiveSmallIntegerField(
         choices=TaskPriority.choices, default=TaskPriority.MEDIUM
     )
-    # Effort, 1-5. Progression reads it at completion time; rewards store their amounts.
+    # Effort, 1-5: a planning aid shown with the task and used to filter lists.
     difficulty = models.PositiveSmallIntegerField(default=config.TASK_DIFFICULTY_DEFAULT)
     # Local time of day to remind on each occurrence's date (dated occurrences only).
     reminder_time = models.TimeField(null=True, blank=True)
@@ -304,8 +304,7 @@ class TaskCompletion(TimestampedModel):
 
     Reopening sets ``reopened_at``; rows are never deleted. Each row records the logical
     instance it completed (``occurrence_key``, ``scheduled_for``) and the schedule version
-    that generated it, so history never depends on recomputing a current rule. ``id`` is
-    the key reward grants reference.
+    that generated it, so history never depends on recomputing a current rule.
     """
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -338,8 +337,8 @@ class TaskCompletion(TimestampedModel):
         )
         constraints = (
             # One active completion per logical instance: the last line of defense against
-            # double completion (and so double rewards) from retries, concurrent requests,
-            # other devices, or overlapping schedule versions.
+            # double completion from retries, concurrent requests, other devices, or
+            # overlapping schedule versions.
             models.UniqueConstraint(
                 fields=("task", "occurrence_key"),
                 condition=Q(reopened_at__isnull=True),
@@ -349,3 +348,47 @@ class TaskCompletion(TimestampedModel):
 
     def __str__(self) -> str:
         return f"Completion {self.id} of {self.task_id}:{self.occurrence_key}"
+
+
+class StreakKind(models.TextChoices):
+    # Consecutive completed scheduled instances of one recurring task.
+    TASK = "task"
+    # Consecutive days on which every scheduled task was completed.
+    DAILY = "daily"
+
+
+class StreakRecord(models.Model):
+    """The longest run a streak ever reached.
+
+    Current streaks are computed from virtual occurrences and completions on demand
+    (``apps.tasks.streaks``); only what must outlive that bounded lookback is stored. The
+    record is a historical achievement: reopening a completion never lowers it.
+    """
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="streak_records"
+    )
+    kind = models.CharField(max_length=8, choices=StreakKind.choices)
+    task = models.ForeignKey(
+        Task, null=True, blank=True, on_delete=models.CASCADE, related_name="streak_records"
+    )
+    longest = models.PositiveIntegerField(default=0)
+    longest_reached_on = models.DateField(null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = (
+            models.UniqueConstraint(
+                fields=("user", "kind", "task"),
+                nulls_distinct=False,
+                name="user_streak_record_unique",
+            ),
+            models.CheckConstraint(
+                condition=(Q(kind=StreakKind.TASK) & Q(task__isnull=False))
+                | (Q(kind=StreakKind.DAILY) & Q(task__isnull=True)),
+                name="user_streak_record_task_matches_kind",
+            ),
+        )
+
+    def __str__(self) -> str:
+        return f"{self.kind} streak record {self.longest} of user {self.user_id}"

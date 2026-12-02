@@ -27,8 +27,6 @@ interface TaskCardProps {
   categoryColor?: string | null;
   badge?: { label: string; tone: 'neutral' | 'warning' | 'success' };
   completion?: CompletionControl;
-  /** Extra status line, e.g. "Rewards pending sync". */
-  note?: string;
   onPress: () => void;
 }
 
@@ -41,7 +39,6 @@ export function TaskCard({
   categoryColor,
   badge,
   completion,
-  note,
   onPress,
 }: TaskCardProps) {
   return (
@@ -81,7 +78,6 @@ export function TaskCard({
           <Text style={styles.meta}>{'◆'.repeat(difficulty)}</Text>
           {badge ? <Text style={[styles.badge, badgeTones[badge.tone]]}>{badge.label}</Text> : null}
         </View>
-        {note ? <Text style={styles.note}>{note}</Text> : null}
       </View>
     </Pressable>
   );
@@ -108,7 +104,6 @@ const styles = StyleSheet.create({
   metaRow: { flexDirection: 'row', gap: spacing.md, marginTop: spacing.xxs, alignItems: 'center' },
   meta: { color: colors.textMuted, fontSize: fontSizes.xs },
   badge: { fontSize: fontSizes.xs, fontWeight: fontWeights.semibold },
-  note: { color: colors.textMuted, fontSize: fontSizes.xs, fontStyle: 'italic' },
 });
 
 const badgeTones = StyleSheet.create({

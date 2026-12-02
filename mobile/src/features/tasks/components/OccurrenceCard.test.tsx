@@ -3,6 +3,7 @@ import { describe, expect, it, jest } from '@jest/globals';
 import { render, screen } from '@testing-library/react-native';
 
 import type { Task } from '@/api/types';
+import { formatDisplayDate } from '@/lib/dates';
 
 import type { OccurrenceEntry } from '../taskRepository';
 import { OccurrenceCard } from './OccurrenceCard';
@@ -52,28 +53,21 @@ function completedEntry(completionId: string | null): OccurrenceEntry {
   };
 }
 
-describe('OccurrenceCard reward hint', () => {
+describe('OccurrenceCard', () => {
   const handlers = { onToggle: jest.fn(), onOpen: jest.fn() };
 
-  it('marks an offline completion as pending until the server confirms it', async () => {
-    await render(
-      <OccurrenceCard entry={completedEntry(null)} today={TODAY} earnsRewards {...handlers} />,
-    );
-
-    expect(screen.getByText('Rewards pending sync')).toBeTruthy();
-  });
-
-  it('shows no hint once synced', async () => {
-    await render(
-      <OccurrenceCard entry={completedEntry('c1')} today={TODAY} earnsRewards {...handlers} />,
-    );
-
-    expect(screen.queryByText('Rewards pending sync')).toBeNull();
-  });
-
-  it('shows no hint for users without a character', async () => {
+  it('shows a completed occurrence as checked, also before it is synced', async () => {
     await render(<OccurrenceCard entry={completedEntry(null)} today={TODAY} {...handlers} />);
 
-    expect(screen.queryByText('Rewards pending sync')).toBeNull();
+    expect(screen.getByText('Done')).toBeTruthy();
+    expect(screen.getByRole('checkbox', { checked: true })).toBeTruthy();
+  });
+
+  it('describes the occurrence by its date in task details', async () => {
+    await render(
+      <OccurrenceCard entry={completedEntry('c1')} today={TODAY} showDate {...handlers} />,
+    );
+
+    expect(screen.getByText(formatDisplayDate(TODAY))).toBeTruthy();
   });
 });

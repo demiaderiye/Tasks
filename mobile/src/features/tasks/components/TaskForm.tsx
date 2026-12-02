@@ -100,7 +100,7 @@ export function TaskForm({
       {isEditing ? (
         <Text style={styles.hint}>
           Schedule changes, including switching between one-time and recurring, apply from today.
-          Past completions and the rewards they earned are kept.
+          Past completions are kept.
         </Text>
       ) : null}
       {scheduleType === 'once' ? (

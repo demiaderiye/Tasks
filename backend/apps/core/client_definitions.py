@@ -1,11 +1,9 @@
 """Finite identifiers and limits the mobile app needs at build time, rendered as TypeScript.
 
-The backend owns these values; the app uses them for typing and form validation only
-(it never computes rewards). Rendering them from the authoritative Python definitions,
-instead of keeping hand-written copies in the app, means they cannot drift apart:
-``manage.py export_client_definitions --check`` (run by the test suite) fails when the
-generated file is stale. Everything else the app shows (classes, items, chests, odds,
-abbreviations) comes from the catalog API at runtime.
+The backend owns these values; the app uses them for typing and form validation only.
+Rendering them from the authoritative Python definitions, instead of keeping hand-written
+copies in the app, means they cannot drift apart: ``manage.py export_client_definitions
+--check`` (run by the test suite) fails when the generated file is stale.
 """
 
 from collections.abc import Sequence
@@ -15,8 +13,6 @@ from pathlib import Path
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 
-from apps.progression import config as progression_config
-from apps.progression.catalog import Attribute
 from apps.tasks import config as task_config
 from apps.tasks.models import Task, TaskPriority
 from apps.tasks.recurrence import Frequency
@@ -61,17 +57,6 @@ def _constants() -> tuple[_Constant, ...]:
         _Constant("MAX_REMINDER_REPEATS", task_config.MAX_REMINDER_REPEATS, "apps/tasks/config.py"),
         _Constant("FREQUENCIES", [f.value for f in Frequency], "apps/tasks/recurrence.py"),
         _Constant("PRIORITIES", [p.value for p in TaskPriority], "TaskPriority"),
-        _Constant(
-            "CHARACTER_NAME_MIN_LENGTH",
-            progression_config.CHARACTER_NAME_MIN_LENGTH,
-            "apps/progression/config.py",
-        ),
-        _Constant(
-            "CHARACTER_NAME_MAX_LENGTH",
-            progression_config.CHARACTER_NAME_MAX_LENGTH,
-            "apps/progression/config.py",
-        ),
-        _Constant("ATTRIBUTES", [a.value for a in Attribute], "apps/progression/catalog.py"),
     )
 
 

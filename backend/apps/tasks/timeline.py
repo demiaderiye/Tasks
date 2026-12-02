@@ -8,7 +8,7 @@ Identity rules (docs/architecture.md §3):
 - A logical instance is identified by ``(task, local date)``: the occurrence key's local
   part is ``YYYY-MM-DD``. At most one instance per task per date exists, whichever
   schedule version generates it, so overlapping or replaced versions can never produce
-  two rewardable instances for the same day.
+  two completable instances for the same day.
 - An undated one-time instance has the key ``undated:<segment>``. A *segment* is a run
   of consecutive one-time versions, numbered by its first version. While a task stays
   one-time it keeps one logical instance even when its date moves, so a completion

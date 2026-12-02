@@ -6,9 +6,8 @@ import { EmptyState, ErrorMessage, LoadingState } from '@/components/StatusViews
 import { Screen } from '@/components/Screen';
 import { colors, spacing, typography } from '@/constants/theme';
 import { useCategoryColors } from '@/features/categories/hooks';
-import { RewardFeedback } from '@/features/character/components/RewardFeedback';
-import { DailyStreakCard, ReturnBonusBanner } from '@/features/character/components/StreakCard';
-import { useCharacter, useStreaks } from '@/features/character/hooks';
+import { DailyStreakCard } from '@/features/streaks/StreakCard';
+import { useStreaks } from '@/features/streaks/hooks';
 import { SyncStatusBanner } from '@/features/sync/SyncStatusBanner';
 import { syncNow, useSyncStore } from '@/features/sync/syncStore';
 import { OccurrenceCard } from '@/features/tasks/components/OccurrenceCard';
@@ -23,10 +22,7 @@ export default function TodayScreen() {
   const toggle = useToggleOccurrence();
   const categoryColors = useCategoryColors();
   const isSyncing = useSyncStore((state) => state.isSyncing);
-  const character = useCharacter().data;
-  const characterStatus = character?.status;
-  const dailyStreak = useStreaks(characterStatus === 'ready').data?.data.daily;
-  const returnBonus = character?.status === 'ready' ? character.sheet.return_bonus : null;
+  const dailyStreak = useStreaks().data?.data.daily;
 
   const renderEntry = (entry: OccurrenceEntry) => (
     <OccurrenceCard
@@ -35,7 +31,6 @@ export default function TodayScreen() {
       today={today}
       categoryColor={entry.task.category ? categoryColors.get(entry.task.category) : null}
       onToggle={toggle}
-      earnsRewards={characterStatus === 'ready'}
       onOpen={() => router.push(`/tasks/${entry.task.id}`)}
     />
   );
@@ -46,15 +41,6 @@ export default function TodayScreen() {
     >
       <Text style={styles.date}>{formatDisplayDate(today)}</Text>
       <SyncStatusBanner />
-      <RewardFeedback />
-      {returnBonus ? <ReturnBonusBanner bonus={returnBonus} /> : null}
-      {characterStatus === 'none' ? (
-        <Button
-          label="Create your hero to earn XP"
-          variant="secondary"
-          onPress={() => router.push('/character')}
-        />
-      ) : null}
       {isLoading ? <LoadingState /> : null}
       {error ? <ErrorMessage error={error} onRetry={() => void refetch()} /> : null}
       {data ? (

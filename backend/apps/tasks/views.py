@@ -8,11 +8,10 @@ from rest_framework.exceptions import NotFound
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.serializers import BaseSerializer
+from rest_framework.views import APIView
 
 from apps.accounts.request_user import authenticated_user
 from apps.core.pagination import StandardPagination
-from apps.progression.models import RewardKind
-from apps.progression.selectors import completion_reward
 from apps.tasks.completion import CompletionRequest, complete_occurrence, reopen_occurrence
 from apps.tasks.filters import TaskFilter
 from apps.tasks.models import Task, TaskCategory
@@ -32,10 +31,12 @@ from apps.tasks.serializers import (
     CompletionSerializer,
     OccurrenceSerializer,
     ReopenResponseSerializer,
+    StreakSummarySerializer,
     TaskSerializer,
     TodaySerializer,
 )
 from apps.tasks.services import create_task, delete_category, set_task_archived, update_task
+from apps.tasks.streaks import streak_summary
 
 UUID_PATTERN = "[0-9a-fA-F-]{36}"
 # A stable occurrence key ("<task uuid>:<YYYY-MM-DD | undated:n>") or a legacy occurrence
@@ -191,11 +192,7 @@ class OccurrenceViewSet(viewsets.ViewSet):
                 occurrence=pk, completed_at=payload.validated_data.get("completed_at")
             ),
         )
-        body = {
-            "completion": result.completion,
-            "occurrence": result.occurrence,
-            "rewards": completion_reward(result.completion.id, RewardKind.GRANT),
-        }
+        body = {"completion": result.completion, "occurrence": result.occurrence}
         return Response(
             CompletionResponseSerializer(body, context=self._context(request)).data,
             # 200 on a retry signals "already done" without creating anything new.
@@ -208,10 +205,14 @@ class OccurrenceViewSet(viewsets.ViewSet):
     @action(detail=True, methods=["post"])
     def reopen(self, request: Request, pk: str) -> Response:
         result = reopen_occurrence(authenticated_user(request), pk)
-        reversal = (
-            None
-            if result.completion is None
-            else completion_reward(result.completion.id, RewardKind.REVERSAL)
-        )
-        body = {"occurrence": result.occurrence, "rewards": reversal}
+        body = {"occurrence": result.occurrence}
         return Response(ReopenResponseSerializer(body, context=self._context(request)).data)
+
+
+class StreaksView(APIView):
+    """The daily streak and each active recurring task's streak (computed on read)."""
+
+    @extend_schema(responses=StreakSummarySerializer)
+    def get(self, request: Request) -> Response:
+        summary = streak_summary(authenticated_user(request))
+        return Response(StreakSummarySerializer(summary).data)

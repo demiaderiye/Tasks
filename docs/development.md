@@ -23,7 +23,7 @@ image) and JDK 17+ (Android Studio's bundled JBR works).
 ```bash
 cp .env.example .env                    # repo root: database container settings
 cp backend/.env.example backend/.env    # set DJANGO_SECRET_KEY
-docker compose up -d db                 # PostgreSQL on localhost:5433
+docker compose up -d db                 # PostgreSQL on localhost:5434
 
 cd backend
 python -m venv .venv
@@ -31,18 +31,40 @@ python -m venv .venv
 pip install --require-hashes -r requirements-dev.txt
 pip install --no-deps -e .
 python manage.py migrate
-python manage.py runserver 0.0.0.0:8000 # 0.0.0.0 so the Android emulator can connect
+python manage.py runserver 0.0.0.0:8001 # 0.0.0.0 so the Android emulator can connect
 ```
 
-Port 5433 avoids clashing with a locally installed PostgreSQL on 5432.
+Ports 5434 (database) and 8001 (API) avoid clashing with a local PostgreSQL on 5432 and
+with the RPG project (5433, 8000), so both can run side by side. The Compose project name
+`task-app` gives this database its own volume; it never shares the RPG project's.
 
 No scheduled jobs are needed: occurrences are computed on read (the former
 `extend_occurrence_windows` command was removed with materialized occurrences).
 
 **Migrations that drop data:** `tasks.0005` retires the materialized-occurrence columns
 and cannot be reversed. Before applying it to a database with real data, take a backup
-(`docker compose exec -T db pg_dump -U task_rpg -d task_rpg -Fc > backup.dump`); recovery
+(`docker compose exec -T db pg_dump -U task_app -d task_app -Fc > backup.dump`); recovery
 is `pg_restore`. `tasks.0003`/`0004` are reversible.
+
+### Copying data from the RPG project (only with the data owner's authorization)
+
+The standalone database starts empty. To carry existing accounts, tasks and completion
+history over, restore a dump of the RPG database into it. The RPG database is only read;
+nothing is written to it.
+
+```bash
+# from the RPG repository root, with its database running
+docker compose exec -T db pg_dump -U task_rpg -d task_rpg -Fc > rpg.dump
+# from this repository root, against an empty task_app database
+docker compose exec -T db pg_restore -U task_app -d task_app --no-owner < rpg.dump
+cd backend
+python manage.py migrate                        # 0008 keeps longest streaks, drops RPG tables
+python manage.py remove_stale_contenttypes      # interactive: confirm removing progression types
+```
+
+`tasks.0008` copies each user's best longest-streak values to the task-domain records and
+then drops every `progression_*` table, so characters, rewards and items are not carried
+over. The copy is a one-way snapshot: later changes in either project stay separate.
 
 ### Dependencies
 
@@ -108,53 +130,29 @@ Ninja is not long-path aware). Fix used on the reference machine:
    cmake.dir=C:/Users/<you>/AppData/Local/Android/Sdk/cmake/3.31.6
    ```
 
-Alternatively clone the repo to a short path (e.g. `C:\trpg`). A `subst` drive does not
+Alternatively clone the repo to a short path (e.g. `C:\taskapp`). A `subst` drive does not
 work (Node resolves it back to the real path and codegen fails).
 
 ### Generated client definitions
 
 Backend limits and identifiers the app needs at build time (task difficulty range, title
-length, recurrence and reminder bounds, frequencies, priorities, character name length,
-attribute keys) are written to `mobile/src/api/generatedDefinitions.ts`:
+length, recurrence and reminder bounds, frequencies, priorities) are written to `mobile/src/api/generatedDefinitions.ts`:
 
 ```
 python manage.py export_client_definitions          # from backend/; --check verifies
 ```
 
 Run it after changing any of those values; the backend tests fail while the file is
-stale. Game content (classes, items, slots, rarities, item categories, attribute
-abbreviations, chests) is served by the catalog API instead, so it is not generated.
+stale.
 
 ### Deployment order
 
 1. `python manage.py migrate` (schema and one-time format changes only).
-2. Operational backfills, when a release needs them, before traffic reaches the new
-   code. Today: `python manage.py backfill_class_outfits` (idempotent, safe to repeat;
-   `--dry-run` reports first) whenever a class outfit gains pieces.
+2. Operational data changes, if a release ever needs them, as idempotent management
+   commands run before traffic reaches the new code. None exist today.
 3. Start the application.
 
 Nothing mutates data at startup (`AppConfig.ready()` never writes).
-
-### Character art
-
-The chibi art lives in `mobile/assets/characters/`: `base_set/` (customizable layers)
-plus one folder per outfit set (audit and rules: docs/architecture.md §10). Outfit
-pieces are described in `mobile/scripts/character-art.config.mjs`. After adding,
-removing or renaming art, update that config if needed, regenerate the app registry and
-the server manifest, then run both test suites:
-
-```
-npm run generate:character-assets    # from mobile/; --check verifies they are current
-```
-
-The generator rejects any outfit PNG that no piece uses (list deliberately unused files
-under `unused` with a reason). A new outfit set also needs items in
-`backend/apps/progression/items.py` (and chest rewards or a class `outfit_set`) before
-players can get it.
-
-Never `require()` art with a computed path (Metro bundles static paths only), and never
-edit the generated files by hand. **License:** the art ships without a license or
-attribution file; confirm the creator's terms before distributing a build.
 
 ### Mobile checks
 

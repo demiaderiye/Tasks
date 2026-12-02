@@ -1,8 +1,7 @@
 """Business configuration for task scheduling and completion.
 
 Kept separate from environment settings (config/settings.py): these are product rules
-that change with design decisions, not with deployments. Future RPG rules (XP, gold,
-level curves) belong in the progression app's own config module, not here.
+that change with design decisions, not with deployments.
 """
 
 from datetime import timedelta
@@ -38,3 +37,8 @@ COMPLETION_CLOCK_SKEW = timedelta(minutes=5)
 REMINDER_REPEAT_INTERVAL_MIN_MINUTES = 5
 REMINDER_REPEAT_INTERVAL_MAX_MINUTES = 240
 MAX_REMINDER_REPEATS = 12
+
+# How far back streaks are computed from virtual occurrences (bounds the work done on each
+# completion and streak read). Streaks longer than this keep their recorded longest value;
+# the current count caps here.
+STREAK_LOOKBACK_DAYS = 366

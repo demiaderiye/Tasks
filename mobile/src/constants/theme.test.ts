@@ -1,8 +1,8 @@
 /// <reference types="node" />
 /**
  * Design tokens are the only place for raw colors and type/border/state values: every
- * component styles itself with `constants/theme.ts`. Colors that come from the server
- * catalog (rarity, class theme, category) are data, not literals, so they pass.
+ * component styles itself with `constants/theme.ts`. Category colors come from the
+ * server as data, not literals, so they pass.
  */
 import { describe, expect, it } from '@jest/globals';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
@@ -25,9 +25,9 @@ function sourceFiles(directory: string): string[] {
     const file = path.join(directory, name);
     if (statSync(file).isDirectory()) return sourceFiles(file);
     const isSource = /\.tsx?$/.test(name) && !/\.test\.tsx?$/.test(name);
-    // Fixtures stand in for server data; generated files are not styled code.
-    const isData = name === 'testFixtures.ts' || name.startsWith('generated');
-    return isSource && !isData && !ALLOWED.has(file) ? [file] : [];
+    // Generated files are not styled code.
+    const isGenerated = name.startsWith('generated');
+    return isSource && !isGenerated && !ALLOWED.has(file) ? [file] : [];
   });
 }
 

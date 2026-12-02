@@ -1,10 +1,10 @@
 /**
  * Read-only offline copies of server data, stored as JSON in the SQLite `meta` table.
  *
- * Used for server-authoritative reads (catalog, character, inventory, streaks): online the
- * server answer is shown and cached; offline (NetworkError only) the cached copy is shown
- * and marked as such. Nothing here is edited locally. `clearUserData` empties `meta` on
- * sign-out, which removes every cached copy too.
+ * Used for server-computed reads (streaks): online the server answer is shown and cached;
+ * offline (NetworkError only) the cached copy is shown and marked as such. Nothing here is
+ * edited locally. `clearUserData` empties `meta` on sign-out, which removes every cached
+ * copy too.
  */
 import type { SQLiteDatabase } from 'expo-sqlite';
 

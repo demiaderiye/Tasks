@@ -1,5 +1,5 @@
 {
-  "name": "task-rpg-mobile",
+  "name": "task-app-mobile",
   "version": "1.0.0",
   "main": "expo-router/entry",
   "dependencies": {
@@ -51,7 +51,6 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "jest",
-    "generate:character-assets": "node scripts/generate-character-assets.mjs",
     "check": "npm run typecheck && npm run lint && npm run format:check && npm test"
   },
   "private": true,

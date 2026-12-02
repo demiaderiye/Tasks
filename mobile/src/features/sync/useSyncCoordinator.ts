@@ -30,19 +30,13 @@ export function useSyncCoordinator(): void {
     const runOnce = async () => {
       store.update({ isSyncing: true });
       try {
-        const { notices, confirmedRewards } = await synchronize(db);
-        const current = useSyncStore.getState();
+        const { notices } = await synchronize(db);
         store.update({
           isOffline: false,
-          notices: [...current.notices, ...notices],
-          rewards: [...current.rewards, ...confirmedRewards],
+          notices: [...useSyncStore.getState().notices, ...notices],
         });
-        if (confirmedRewards.length > 0) {
-          // XP, gold, levels and streaks changed on the server; refresh the cached copies.
-          await queryClient.invalidateQueries({ queryKey: queryKeys.character() });
-          await queryClient.invalidateQueries({ queryKey: queryKeys.rewardHistory() });
-          await queryClient.invalidateQueries({ queryKey: queryKeys.streaks() });
-        }
+        // Synced completions (this device's or another's) change the server-computed streaks.
+        await queryClient.invalidateQueries({ queryKey: queryKeys.streaks() });
       } catch (error) {
         if (!(error instanceof NetworkError)) {
           store.update({

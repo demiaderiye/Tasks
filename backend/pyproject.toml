@@ -1,7 +1,7 @@
 [project]
-name = "task-rpg-backend"
+name = "task-app-backend"
 version = "0.1.0"
-description = "Django backend for the Task RPG productivity app"
+description = "Django backend for the Task App productivity app"
 requires-python = ">=3.12,<3.14"
 dependencies = [
     "Django>=5.2.19,<5.3",

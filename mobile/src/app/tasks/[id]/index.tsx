@@ -8,9 +8,9 @@ import { Screen } from '@/components/Screen';
 import { DIFFICULTY_LABELS, PRIORITY_LABELS } from '@/constants/tasks';
 import { borderWidths, colors, radius, spacing, typography } from '@/constants/theme';
 import { useCategories } from '@/features/categories/hooks';
-import { StreakCard } from '@/features/character/components/StreakCard';
-import { useCharacter, useStreaks } from '@/features/character/hooks';
-import { describeTaskStreak } from '@/features/character/progression';
+import { describeTaskStreak } from '@/features/streaks/format';
+import { useStreaks } from '@/features/streaks/hooks';
+import { StreakCard } from '@/features/streaks/StreakCard';
 import { OccurrenceCard } from '@/features/tasks/components/OccurrenceCard';
 import { describeSchedule } from '@/features/tasks/format';
 import {
@@ -35,9 +35,8 @@ export default function TaskDetailScreen() {
   const categories = useCategories().data ?? [];
   const toggle = useToggleOccurrence();
   const { update } = useTaskActions();
-  const hasCharacter = useCharacter().data?.status === 'ready';
-  // Streaks exist for recurring tasks only; one-off tasks have no entry.
-  const streak = useStreaks(hasCharacter).data?.data.tasks.find((entry) => entry.task_id === id);
+  // Streaks exist for active recurring tasks only; other tasks have no entry.
+  const streak = useStreaks().data?.data.tasks.find((entry) => entry.task_id === id);
 
   if (isLoading) return <LoadingState />;
   if (!task) return <EmptyState title="Task not found" message="It may have been removed." />;

@@ -1,6 +1,6 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
-export const DATABASE_NAME = 'task-rpg.db';
+export const DATABASE_NAME = 'task-app.db';
 
 /**
  * Ordered schema migrations, tracked with PRAGMA user_version. Append new entries;
