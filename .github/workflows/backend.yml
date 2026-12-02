@@ -5,9 +5,9 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ["backend/**", ".github/workflows/backend.yml"]
+    paths: ["backend/**", "docker/postgres/**", ".github/workflows/backend.yml"]
   pull_request:
-    paths: ["backend/**", ".github/workflows/backend.yml"]
+    paths: ["backend/**", "docker/postgres/**", ".github/workflows/backend.yml"]
 
 concurrency:
   group: backend-${{ github.ref }}
@@ -22,19 +22,32 @@ jobs:
     services:
       postgres:
         image: postgres:17-alpine
+        # CI-only throwaway credentials for a container that lives for one job.
         env:
           POSTGRES_DB: task_app
           POSTGRES_USER: task_app
-          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_PASSWORD: ci-only-admin-password
+          TASK_APP_DB_USER: task_app_user
+          TASK_APP_DB_PASSWORD: ci-only-app-password
         ports: ["5432:5432"]
         options: >-
-          --health-cmd "pg_isready -U task_app -d task_app"
+          --health-cmd "pg_isready -h localhost -U task_app -d task_app"
           --health-interval 5s --health-timeout 5s --health-retries 10
     env:
-      DJANGO_SECRET_KEY: ci-only-not-a-secret
-      DATABASE_URL: postgres://task_app:ci-only-password@localhost:5432/task_app
+      # Test-only key, not a secret and never used outside CI. SimpleJWT signs HS256 tokens
+      # with SECRET_KEY, and PyJWT warns (InsecureKeyLengthWarning) below 32 bytes.
+      DJANGO_SECRET_KEY: ci-only-test-signing-key-not-a-secret-never-use-in-production
+      # Tests run as the non-superuser app role, as local development does.
+      DATABASE_URL: postgres://task_app_user:ci-only-app-password@localhost:5432/task_app
     steps:
       - uses: actions/checkout@v4
+      # The service container cannot mount the checkout, so run the same script that
+      # docker compose runs on a fresh volume.
+      - name: Create the app database role
+        working-directory: .
+        run: |
+          docker cp docker/postgres/initdb/10-app-role.sh "${{ job.services.postgres.id }}":/tmp/
+          docker exec "${{ job.services.postgres.id }}" sh /tmp/10-app-role.sh
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
