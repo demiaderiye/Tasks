@@ -21,8 +21,8 @@ image) and JDK 17+ (Android Studio's bundled JBR works).
 ## Backend
 
 ```bash
-cp .env.example .env                    # repo root: database container settings
-cp backend/.env.example backend/.env    # set DJANGO_SECRET_KEY
+cp .env.example .env                    # repo root: database container; set both passwords
+cp backend/.env.example backend/.env    # set DJANGO_SECRET_KEY and the app password in DATABASE_URL
 docker compose up -d db                 # PostgreSQL on localhost:5434
 
 cd backend
@@ -35,8 +35,55 @@ python manage.py runserver 0.0.0.0:8001 # 0.0.0.0 so the Android emulator can co
 ```
 
 Ports 5434 (database) and 8001 (API) avoid clashing with a local PostgreSQL on 5432 and
-with the RPG project (5433, 8000), so both can run side by side. The Compose project name
-`task-app` gives this database its own volume; it never shares the RPG project's.
+with the RPG project (5433, 8000), so both can run side by side.
+
+### Database isolation and roles
+
+| | This app | RPG project |
+|---|---|---|
+| Compose project / container | `task-app` / `task-app-db-1` | `task-rpg-app` / `task-rpg-app-db-1` |
+| Volume | `task-app_postgres_data` | `task-rpg-app_postgres_data` |
+| Host port | 5434 | 5433 |
+| Database | `task_app` | `task_rpg` |
+| Roles | `task_app` (admin), `task_app_user` (API) | `task_rpg` |
+
+Each project runs its own PostgreSQL container on its own volume, so the two clusters
+share no database, role or file. Neither project's roles exist in the other's cluster,
+and the passwords differ, so no credential from this repository can log in to the RPG
+database. The extensions that could reach another server (`dblink`, `postgres_fdw`) need
+superuser rights, which the API role doesn't have.
+
+The container has two roles, and only the second is ever given to the backend:
+
+- **`task_app`** (`POSTGRES_USER` in the root `.env`) is the cluster's bootstrap
+  superuser. Use it only for maintenance: role setup, `pg_dump`, `pg_restore`.
+- **`task_app_user`** (`TASK_APP_DB_USER` / `TASK_APP_DB_PASSWORD`) is what
+  `DATABASE_URL` in `backend/.env` uses. It owns the `task_app` database and its
+  tables, so migrations work, and it can create databases (for pytest-django's
+  `test_task_app`). It cannot create roles, change server settings, run programs or read
+  server files. `btree_gist`, the only extension the migrations need, is a trusted
+  extension that a database owner may create.
+
+`docker/postgres/initdb/10-app-role.sh` creates the API role when the container first
+initializes an empty volume. It is idempotent: rerun it whenever objects in `task_app`
+were created by the admin role, for example after a `pg_restore`.
+
+**Upgrading a volume created before the API role existed** (one time; keeps all data):
+
+```bash
+# 1. root .env: add TASK_APP_DB_USER=task_app_user and a new TASK_APP_DB_PASSWORD
+# 2. backend/.env: DATABASE_URL=postgres://task_app_user:<that password>@localhost:5434/task_app
+docker compose up -d db                                   # recreates the container, same volume
+docker compose exec db sh /docker-entrypoint-initdb.d/10-app-role.sh
+cd backend && python manage.py migrate --check            # connects as task_app_user
+```
+
+A production database should use a role like `task_app_user` but without `CREATEDB`
+(`ALTER ROLE ... NOCREATEDB`), since only the test runner needs that.
+
+No reference-data initialization is needed: every lookup value (frequencies, priorities,
+difficulty bounds) lives in code (`apps/tasks/config.py`), and a fresh database needs
+only `python manage.py migrate`.
 
 No scheduled jobs are needed: occurrences are computed on read (the former
 `extend_occurrence_windows` command was removed with materialized occurrences).
@@ -55,8 +102,9 @@ nothing is written to it.
 ```bash
 # from the RPG repository root, with its database running
 docker compose exec -T db pg_dump -U task_rpg -d task_rpg -Fc > rpg.dump
-# from this repository root, against an empty task_app database
+# from this repository root, against an empty task_app database (as the admin role)
 docker compose exec -T db pg_restore -U task_app -d task_app --no-owner < rpg.dump
+docker compose exec db sh /docker-entrypoint-initdb.d/10-app-role.sh   # hand tables to task_app_user
 cd backend
 python manage.py migrate                        # 0008 keeps longest streaks, drops RPG tables
 python manage.py remove_stale_contenttypes      # interactive: confirm removing progression types
@@ -65,6 +113,13 @@ python manage.py remove_stale_contenttypes      # interactive: confirm removing 
 `tasks.0008` copies each user's best longest-streak values to the task-domain records and
 then drops every `progression_*` table, so characters, rewards and items are not carried
 over. The copy is a one-way snapshot: later changes in either project stay separate.
+
+A restore needs an empty `task_app`, and a database that has been used for development
+is not empty. Back it up first (the `pg_dump` command above), stop the API, then as the
+admin: `docker compose exec db dropdb -U task_app task_app` and
+`docker compose exec db createdb -U task_app -O task_app_user task_app`. Restored users
+keep their passwords. Their refresh tokens stop working, because this app signs tokens
+with its own `DJANGO_SECRET_KEY`, so everyone signs in again.
 
 ### Dependencies
 

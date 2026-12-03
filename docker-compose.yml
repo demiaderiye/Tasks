@@ -8,15 +8,22 @@ services:
     image: postgres:17-alpine
     restart: unless-stopped
     environment:
+      # Bootstrap superuser: maintenance only (role setup, pg_dump/pg_restore).
       POSTGRES_DB: ${POSTGRES_DB:-task_app}
       POSTGRES_USER: ${POSTGRES_USER:-task_app}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env (see .env.example)}
+      # The API's non-superuser role, created by docker/postgres/initdb/10-app-role.sh.
+      TASK_APP_DB_USER: ${TASK_APP_DB_USER:-task_app_user}
+      TASK_APP_DB_PASSWORD: ${TASK_APP_DB_PASSWORD:?Set TASK_APP_DB_PASSWORD in .env (see .env.example)}
     ports:
       - "${POSTGRES_PORT:-5434}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - ./docker/postgres/initdb:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      # Over TCP: during first-time initialization the image runs a socket-only server,
+      # so this reports healthy only once initialization (and the role script) is done.
+      test: ["CMD-SHELL", "pg_isready -h localhost -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
       timeout: 5s
       retries: 10

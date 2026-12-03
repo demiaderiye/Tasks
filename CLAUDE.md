@@ -62,6 +62,9 @@ No Redis, Celery, microservices or Kubernetes.
   Tokens live in `expo-secure-store` only.
 - Local ports are 5434 (database) and 8001 (API) so this app runs beside the RPG project
   (5433/8000); the Compose project name `task-app` keeps its own database volume.
+- The backend connects as `task_app_user`, a non-superuser role that owns `task_app`
+  and is created by `docker/postgres/initdb/10-app-role.sh`. Never put the container's
+  superuser (`POSTGRES_USER`) in `backend/.env` or CI's `DATABASE_URL`.
 
 ### Data invariants
 - No duplicate completions: one active completion per logical instance

@@ -26,7 +26,7 @@ Start here:
 Quick start:
 
 ```bash
-cp .env.example .env && cp backend/.env.example backend/.env   # then set DJANGO_SECRET_KEY
+cp .env.example .env && cp backend/.env.example backend/.env   # then set passwords and DJANGO_SECRET_KEY
 docker compose up -d db                                         # PostgreSQL on port 5434
 cd backend && python -m venv .venv && .venv/Scripts/activate
 pip install --require-hashes -r requirements-dev.txt && pip install --no-deps -e .

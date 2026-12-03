@@ -41,8 +41,25 @@ app):
   to before. Its `-shm` index changed: the emulator restored a snapshot in which the RPG
   app's own process was running, and that process touched it (logcat).
 
-Not verified: the documented RPG data copy procedure (no data was copied); iOS; CI on
-GitHub (no run had started after the first push).
+Not verified: the documented RPG data copy procedure (no data was copied); iOS.
+
+CI on GitHub: PR #1 added manual runs (`workflow_dispatch`) to both workflows and was
+merged into `main` as `655e978`. Both workflows passed on the PR and again on `main`:
+backend 235 tests on PostgreSQL, mobile 68 (docs/standalone-split.md §6).
+
+### Post-merge: database isolation and cleanup (2026-12-02, branch `chore/database-isolation`)
+
+| # | Increment | Status | Verification |
+|---|---|---|---|
+| 1 | Audit of database and environment isolation from the RPG project (containers, volumes, clusters, roles, credentials, settings, migrations, mobile identity) | Done | docs/standalone-split.md §7 |
+| 2 | API connects as the non-superuser `task_app_user` (owner of `task_app`), created by `docker/postgres/initdb/10-app-role.sh`; `task_app` stays the maintenance-only superuser | Done | Fresh cluster: 40 migrations and the full suite pass as the role, privileged actions denied; dev volume upgraded in place (row counts identical, script rerun idempotent) |
+| 3 | CI creates the same role and runs the tests as it; test-only 61-byte `DJANGO_SECRET_KEY` replaces the 20-byte one behind `InsecureKeyLengthWarning` | Done | Local run with the CI values: no warning |
+| 4 | Docs: setup and roles (docs/development.md), CI results and audit (docs/standalone-split.md §6–7) | Done | — |
+
+Existing local volumes need the one-time upgrade in docs/development.md ("Upgrading a
+volume created before the API role existed"). The RPG database still holds a small
+amount of task data (2 users, 5 tasks, 10 completions). It was not copied and awaits
+the owner's decision.
 
 ## RPG history (before 2026-12-02)
 

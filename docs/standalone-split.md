@@ -15,6 +15,7 @@ project lives on unchanged in its own repository; nothing here pushes to it.
 | History | `main` = `origin/main` = `e4f1d57`, tagged `pre-task-app-split` | full history cloned |
 | Compose project / volume | `task-rpg-app` / `task-rpg-app_postgres_data` | `task-app` / `task-app_postgres_data` |
 | Database / port | `task_rpg` on 5433 | `task_app` on 5434 |
+| Database roles | `task_rpg` (superuser, used by the API) | `task_app` (admin) and `task_app_user` (API, no superuser; §7) |
 | App identity | "Task RPG", `com.taskrpg.app`, scheme `taskrpg` | see §3 |
 
 Not in git, and therefore not part of the clone: the RPG project's `.env` files, its
@@ -73,7 +74,8 @@ out CRLF and Prettier fails on every file. Fixed with `.gitattributes`
 | Carry longest streaks over from a copied RPG database | 0008 keeps each user's best value per streak, so achievements survive if data is ever copied (docs/development.md). Characters, rewards and items are not carried over. |
 | Remove the completion event module | Its only consumer was progression. Completion now calls the streak update directly; a future consumer would reintroduce a contract (§5) instead of an unused one being kept. |
 | Keep difficulty | It is a user-facing planning field (shown on tasks, filterable); only its reward meaning was RPG. |
-| Separate ports, volume and database | 5434/8001 and Compose project `task-app` let both projects run side by side without touching each other's data. |
+| Separate ports, volume and database | 5434/8001 and Compose project `task-app` let both projects run side by side without touching each other's data. Separate containers were chosen over one shared server with two databases, so neither project's admin role can reach the other's data (§7). |
+| Keep the database name `task_app` | `task_app_only` was considered. The name adds no isolation, since the cluster is already separate, and renaming would orphan existing local volumes and every documented command. |
 | No data copied | Copying the RPG database needs the data owner's go-ahead; the procedure is documented instead. |
 | Productivity UI scope | Today already shows today's and overdue tasks, progress and the daily streak; a Streaks tab replaces the Hero tab. An "Upcoming" list and a weekly completion rate have no existing query or data, so they are listed as future enhancements rather than built. |
 | `README.md` re-encoded as UTF-8 | It was UTF-16, which git treats as binary; the rewrite made it diffable. |
@@ -172,7 +174,62 @@ were scanned before the first push. The repository's auto-generated "Initial com
 
 The RPG repository's remote was never added here. Do not add it.
 
-CI (`.github/workflows/`) had not started a run within a few minutes of the first push,
-although GitHub lists both workflows as active. Check Settings → Actions → General if
-runs stay absent. The next push that touches `backend/` or `mobile/`, or a pull request,
-triggers them.
+### CI
+
+No run started after the first push: it changed nothing under the workflows' path
+filters. PR #1 ("Allow running CI by hand") added a `workflow_dispatch` trigger to both
+workflows (Actions → workflow → "Run workflow", or `gh workflow run backend.yml`). It
+was merged into `main` as `655e978` on 2026-12-02.
+
+| Workflow | On PR #1 (`f3bd30b`) | On `main` after the merge (`655e978`) |
+|---|---|---|
+| Backend: ruff, format, mypy, migrations check, OpenAPI, pytest on PostgreSQL 17 | passed | passed: 235 tests |
+| Mobile: tsc, ESLint, Prettier, Jest | passed | passed: 68 tests |
+
+The backend run on `main` logged 7 `InsecureKeyLengthWarning`s: CI's dummy
+`DJANGO_SECRET_KEY`, which SimpleJWT uses as its HS256 signing key, was 20 bytes. §7
+replaces it with a test-only key of 61 bytes.
+
+## 7. Database isolation audit (2026-12-02, after the merge)
+
+Checked locally rather than inferred from CI, since CI uses its own throwaway database.
+
+| Check | Finding |
+|---|---|
+| Containers / volumes | `task-app-db-1` on `task-app_postgres_data` (port 5434); the RPG project's `task-rpg-app-db-1` on `task-rpg-app_postgres_data` (5433, stopped). Nothing shared. |
+| Clusters | The task-app cluster holds only `task_app` (plus the default databases); its only role was `task_app`. The RPG cluster holds `task_rpg` and only the `task_rpg` role (read from a throwaway copy of its volume, made from a read-only mount and then deleted; the RPG container was never started). |
+| Credentials | The database passwords and `DJANGO_SECRET_KEY` differ between the two projects (compared by hash, never printed). |
+| Django settings | One database, `env.db("DATABASE_URL")`; `backend/.env` points to `task_app` on 5434. No SQLite or second database. pytest-django uses `test_task_app` in the same cluster. |
+| Gap found | The API connected as `task_app`, the cluster's bootstrap **superuser**. That did not reach the RPG cluster, but it gave the API far more than it needs. |
+
+Change: the API now uses `task_app_user`, a non-superuser role that owns the `task_app`
+database and its tables (docs/development.md, "Database isolation and roles"). The role
+is created by `docker/postgres/initdb/10-app-role.sh`, which CI runs too, so CI tests run
+as the same restricted role.
+
+Verified on a fresh throwaway cluster, connected as `task_app_user`:
+
+- `check`, `makemigrations --check` and `migrate --check` are clean; `migrate` applies
+  all 40 migrations.
+- The schema has 20 tables (Django auth, admin, contenttypes and sessions; `accounts_*`,
+  `tasks_*`, `sync_syncoperation`, `token_blacklist_*`), all owned by `task_app_user`.
+  No `progression_*` or other RPG table exists.
+- The full backend suite passes.
+- `CREATE ROLE`, `COPY ... TO PROGRAM`, `ALTER SYSTEM`, `CREATE EXTENSION dblink` and
+  `pg_read_file` are all denied.
+
+The local development volume was upgraded in place, keeping its data.
+
+Migration history needed no change. No migration depends on a removed app. `tasks.0008`
+names RPG tables only to drop them if they exist; on a fresh database it does nothing.
+The migrations load no reference data.
+
+### Existing data in the RPG database
+
+Counts read from the same throwaway copy (no row contents were read): 2 users, 1
+category, 5 tasks, 7 schedule versions, 10 completions (7 active), 65 legacy
+occurrences, 20 sync operations, 3 character-keyed streak records. Its last completion
+was on 2026-11-16 and both accounts were created on 2026-11-12, which suggests
+development data. Nothing was copied. If the owner wants it, the procedure is in
+docs/development.md ("Copying data from the RPG project"). It keeps IDs, relationships
+and completion history, and it carries longest streaks over through `tasks.0008`.
