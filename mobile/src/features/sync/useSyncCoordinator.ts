@@ -4,14 +4,14 @@ import { useSQLiteContext } from 'expo-sqlite';
 import { useEffect } from 'react';
 import { AppState } from 'react-native';
 
-import { NetworkError, userFacingMessage } from '@/api/errors';
+import { ApiError, NetworkError, userFacingMessage } from '@/api/errors';
 import { refreshReminders } from '@/features/reminders/reminderScheduler';
 import { LOCAL_QUERY_KEY, SERVER_COMPUTED_QUERY_KEY } from '@/features/tasks/queryKeys';
 import { createSerialRunner } from '@/lib/serialRunner';
-import { getMeta } from '@/storage/database';
+import { getMeta, LAST_SYNCED_KEY } from '@/storage/database';
 
 import { countPendingOperations, resetInFlight } from './outboxRepository';
-import { LAST_SYNCED_KEY, synchronize } from './syncEngine';
+import { synchronize } from './syncEngine';
 import { useSyncStore } from './syncStore';
 
 /**
@@ -33,6 +33,12 @@ export function useSyncCoordinator(): void {
     const disposed = () => runner.isDisposed;
 
     const publishFailure = (error: unknown) => {
+      // Server and network errors carry their own message. Anything else (SQLite, a bug)
+      // only shows "Something went wrong", so it is logged: name and message, which never
+      // include tokens or request bodies.
+      if (!(error instanceof ApiError || error instanceof NetworkError)) {
+        console.warn('Sync failed unexpectedly', error);
+      }
       if (!(error instanceof NetworkError)) {
         store.update({
           notices: [

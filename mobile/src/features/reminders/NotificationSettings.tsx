@@ -9,6 +9,7 @@ import { createThemedStyles } from '@/features/appearance/theme';
 import { queryKeys } from '@/features/tasks/queryKeys';
 
 import { useNotificationPermission } from './hooks';
+import { PreciseTimingSetting, ReminderCoverageSummary } from './ReminderTiming';
 import {
   loadNotificationPreferences,
   saveNotificationPreferences,
@@ -132,6 +133,8 @@ export function NotificationSettings() {
           }
         />
       </View>
+      <ReminderCoverageSummary />
+      <PreciseTimingSetting />
 
       {(Object.keys(DAILY_LABELS) as DailyNotificationKind[]).map((kind) => {
         const { title, hint } = DAILY_LABELS[kind];

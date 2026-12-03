@@ -11,10 +11,19 @@
  *   occurrence stays open.
  * - Daily planning and review: repeating notifications at a device-local wall time.
  *
- * Only the differences are applied: unchanged notifications are left alone.
+ * Only the differences are applied: unchanged notifications are left alone, and a changed
+ * one is scheduled again under its identifier, which replaces it (no cancel first).
+ *
+ * Alarm precision is part of every notification's data and fingerprint. Android picks
+ * exact or approximate timing when a notification is scheduled (from the exact-alarm
+ * permission) and never revisits it, so a permission change must re-arm what is pending.
  */
 import type { IsoDate, TaskReminder, Uuid } from '@/api/types';
-import { MAX_PENDING_NOTIFICATIONS, SCHEDULING_HORIZON_DAYS } from '@/constants/notifications';
+import {
+  LATE_DELIVERY_GRACE_MINUTES,
+  MAX_PENDING_NOTIFICATIONS,
+  SCHEDULING_HORIZON_DAYS,
+} from '@/constants/notifications';
 import { REMINDER_MAX_MINUTES_BEFORE } from '@/constants/tasks';
 import {
   addDaysToIsoDate,
@@ -41,6 +50,12 @@ export interface ReminderCandidate {
 
 export type NotificationChannel = 'task-reminders' | 'daily-planning' | 'daily-review';
 
+/**
+ * How Android times the alarms scheduled now: exact with the exact-alarm permission
+ * ("Alarms & reminders"), otherwise approximate (up to about an hour late).
+ */
+export type AlarmPrecision = 'exact' | 'approximate';
+
 /** What a notification is; travels in its data so a tap can be routed and validated. */
 export type NotificationData =
   | {
@@ -50,9 +65,10 @@ export type NotificationData =
       occurrenceKey: string;
       /** When it was due to fire (ISO); a late delivery is still let through. */
       fireAt: string;
+      precision: AlarmPrecision;
       fingerprint: string;
     }
-  | { kind: DailyNotificationKind; fingerprint: string };
+  | { kind: DailyNotificationKind; precision: AlarmPrecision; fingerprint: string };
 
 export type NotificationTrigger =
   { type: 'date'; at: Date } | { type: 'daily'; hour: number; minute: number };
@@ -66,9 +82,15 @@ export interface PlannedNotification {
   trigger: NotificationTrigger;
 }
 
-/** One of the app's notifications pending on the device. */
+/**
+ * One of the app's notifications pending in the notification store. The store outlives
+ * the alarm behind it in some cases (exact-alarm revocation, a force-stop before Android
+ * 15), which is why `PlanInput.rearm` exists.
+ */
 export interface PendingNotification {
   identifier: string;
+  title: string;
+  body: string;
   /** Its data as scheduled; null when it is not in the shape this version writes. */
   data: NotificationData | null;
 }
@@ -82,11 +104,42 @@ export interface PlanInput {
   preferences: NotificationPreferences;
   permissionGranted: boolean;
   deviceTimeZone: string;
+  precision: AlarmPrecision;
+  /**
+   * Schedule everything wanted again, unchanged or not: the OS may have dropped alarms
+   * the notification store still lists. Set on the first reconcile of each app process.
+   */
+  rearm: boolean;
+  /** The last occurrence date the device has synced; later reminders are unknown here. */
+  syncedThrough: IsoDate | null;
+}
+
+/**
+ * What ends coverage before the horizon: the pending limit left reminders out, or the
+ * device has not synced the occurrences that later reminders belong to.
+ */
+export type CoverageLimit = 'pending-limit' | 'synced-occurrences';
+
+/**
+ * How far the pending task reminders reach, for Settings. `lastFireAt` is only the latest
+ * pending reminder; `completeUntil` is the guarantee: every reminder known on this device
+ * that fires before it is pending.
+ */
+export interface ReminderCoverage {
+  /** Task reminders pending once the changes are applied (snoozes included). */
+  pendingCount: number;
+  lastFireAt: Date | null;
+  completeUntil: Date;
+  /** Null when `completeUntil` is the end of the scheduling horizon. */
+  limitedBy: CoverageLimit | null;
 }
 
 export interface NotificationChanges {
+  /** To schedule; scheduling an identifier that is pending replaces it. */
   schedule: PlannedNotification[];
   cancel: string[];
+  /** Null when task reminders are not delivered on this device. */
+  coverage: ReminderCoverage | null;
 }
 
 export const TASK_REMINDER_PREFIX = 'task-reminder:';
@@ -115,6 +168,9 @@ const DAILY_CONTENT: Record<
 };
 
 const MINUTE_MS = 60_000;
+const DAY_MS = MINUTES_PER_DAY * MINUTE_MS;
+
+const horizonEnd = (now: Date): number => now.getTime() + SCHEDULING_HORIZON_DAYS * DAY_MS;
 
 /** Whether `identifier` is one of this feature's notifications (others are left alone). */
 export function isOwnNotification(identifier: string): boolean {
@@ -205,9 +261,9 @@ interface DueReminder {
  * part (at most 2 hours); a zone is at most 14 hours ahead of UTC. A day of slack covers
  * both.
  */
-function earliestPossibleFire(candidate: ReminderCandidate, reminder: TaskReminder): number {
-  const leadDays = Math.ceil((reminder.minutes_before ?? 0) / MINUTES_PER_DAY);
-  const [year = 1970, month = 1, day = 1] = candidate.scheduledFor.split('-').map(Number);
+function earliestPossibleFire(scheduledFor: IsoDate, minutesBefore: number): number {
+  const leadDays = Math.ceil(minutesBefore / MINUTES_PER_DAY);
+  const [year = 1970, month = 1, day = 1] = scheduledFor.split('-').map(Number);
   return Date.UTC(year, month - 1, day - leadDays - 1);
 }
 
@@ -231,13 +287,13 @@ function soonestDueReminders(
 ): DueReminder[] {
   if (limit === 0) return [];
   const now = input.now.getTime();
-  const horizon = now + SCHEDULING_HORIZON_DAYS * MINUTES_PER_DAY * MINUTE_MS;
+  const horizon = horizonEnd(input.now);
   const pairs = input.candidates
     .flatMap((candidate) =>
       candidate.reminders.map((reminder) => ({
         candidate,
         reminder,
-        notBefore: earliestPossibleFire(candidate, reminder),
+        notBefore: earliestPossibleFire(candidate.scheduledFor, reminder.minutes_before ?? 0),
       })),
     )
     .filter((pair) => pair.notBefore <= horizon)
@@ -266,6 +322,7 @@ function soonestDueReminders(
 function taskReminderNotification(
   { identifier, fireAt, candidate }: DueReminder,
   accountId: number,
+  precision: AlarmPrecision,
 ): PlannedNotification {
   const body = reminderBody(candidate, fireAt);
   const fireAtIso = fireAt.toISOString();
@@ -280,7 +337,8 @@ function taskReminderNotification(
       taskId: candidate.taskId,
       occurrenceKey: candidate.occurrenceKey,
       fireAt: fireAtIso,
-      fingerprint: [fireAtIso, candidate.taskTitle, body, accountId].join('|'),
+      precision,
+      fingerprint: [fireAtIso, candidate.taskTitle, body, accountId, precision].join('|'),
     },
     trigger: { type: 'date', at: fireAt },
   };
@@ -300,9 +358,14 @@ function dailyNotifications(input: PlanInput): PlannedNotification[] {
         // scheduled, so a zone change reschedules it (the zone is part of the fingerprint).
         data: {
           kind,
-          fingerprint: [preference.time, input.deviceTimeZone, content.title, content.body].join(
-            '|',
-          ),
+          precision: input.precision,
+          fingerprint: [
+            preference.time,
+            input.deviceTimeZone,
+            content.title,
+            content.body,
+            input.precision,
+          ].join('|'),
         },
         trigger: { type: 'daily', hour, minute },
       },
@@ -313,54 +376,123 @@ function dailyNotifications(input: PlanInput): PlannedNotification[] {
 /**
  * Pending task notifications left as they are although not planned again: snoozes, and
  * reminders whose time has passed but that Android has not delivered yet (inexact alarms
- * can be minutes late). Both only while their occurrence is still open and theirs.
+ * can be late). Both only while their occurrence is still open and theirs, and not past
+ * the late-delivery grace.
  */
-function keptPending(
-  input: PlanInput,
-  accountId: number | null,
-  tasksWanted: boolean,
-): Set<string> {
-  if (!tasksWanted || accountId === null) return new Set();
+function keptPending(input: PlanInput, accountId: number): PendingNotification[] {
   const openKeys = new Set(input.candidates.map((candidate) => candidate.occurrenceKey));
-  const kept = input.pending.filter(({ identifier, data }) => {
+  const lateSince = input.now.getTime() - LATE_DELIVERY_GRACE_MINUTES * 60_000;
+  return input.pending.filter(({ identifier, data }) => {
     if (data?.kind !== 'task-reminder' || data.accountId !== accountId) return false;
     if (!openKeys.has(data.occurrenceKey)) return false;
-    return (
-      identifier.startsWith(SNOOZE_PREFIX) || new Date(data.fireAt).getTime() <= input.now.getTime()
-    );
+    const fireAt = new Date(data.fireAt).getTime();
+    if (fireAt <= lateSince) return false; // Its alarm is gone (LATE_DELIVERY_GRACE_MINUTES).
+    return identifier.startsWith(SNOOZE_PREFIX) || fireAt <= input.now.getTime();
   });
-  return new Set(kept.map((notification) => notification.identifier));
+}
+
+/**
+ * A kept snooze scheduled again as it is, when its alarm may be gone (`rearm`) or was set
+ * with another precision. A passed reminder is never re-armed: the notification system
+ * drops a trigger in the past instead of firing it.
+ */
+function rearmedSnooze(
+  input: PlanInput,
+  { identifier, title, body, data }: PendingNotification,
+): PlannedNotification | null {
+  if (data?.kind !== 'task-reminder' || !identifier.startsWith(SNOOZE_PREFIX)) return null;
+  const at = new Date(data.fireAt);
+  if (at.getTime() <= input.now.getTime()) return null;
+  if (!input.rearm && data.precision === input.precision) return null;
+  return {
+    identifier,
+    channel: 'task-reminders',
+    title,
+    body,
+    data: { ...data, precision: input.precision },
+    trigger: { type: 'date', at },
+  };
+}
+
+const fireTimeOf = (notification: PlannedNotification | PendingNotification): number =>
+  notification.data?.kind === 'task-reminder' ? new Date(notification.data.fireAt).getTime() : 0;
+
+function reminderCoverage(
+  input: PlanInput,
+  reminders: readonly PlannedNotification[],
+  kept: readonly PendingNotification[],
+  limited: boolean,
+): ReminderCoverage {
+  const fireTimes = [...reminders, ...kept].map(fireTimeOf);
+  const pending = {
+    pendingCount: fireTimes.length,
+    lastFireAt: fireTimes.length > 0 ? new Date(Math.max(...fireTimes)) : null,
+  };
+  if (limited) {
+    // Chosen soonest first, so every reminder before the last one planned is pending.
+    const last = reminders.at(-1);
+    return {
+      ...pending,
+      completeUntil: new Date(last ? fireTimeOf(last) : input.now.getTime()),
+      limitedBy: 'pending-limit',
+    };
+  }
+  const horizon = horizonEnd(input.now);
+  // A reminder can fire up to REMINDER_MAX_MINUTES_BEFORE ahead of an occurrence the
+  // device has not synced yet.
+  const unsynced =
+    input.syncedThrough === null
+      ? input.now.getTime()
+      : earliestPossibleFire(addDaysToIsoDate(input.syncedThrough, 1), REMINDER_MAX_MINUTES_BEFORE);
+  if (unsynced < horizon) {
+    return {
+      ...pending,
+      completeUntil: new Date(Math.max(input.now.getTime(), unsynced)),
+      limitedBy: 'synced-occurrences',
+    };
+  }
+  return { ...pending, completeUntil: new Date(horizon), limitedBy: null };
 }
 
 export function planNotificationChanges(input: PlanInput): NotificationChanges {
-  const { accountId } = input;
-  const tasksWanted = input.permissionGranted && input.preferences.taskReminders;
-  const kept = keptPending(input, accountId, tasksWanted);
+  // Task reminders are delivered for the signed-in account only.
+  const account =
+    input.permissionGranted && input.preferences.taskReminders ? input.accountId : null;
+  const kept = account === null ? [] : keptPending(input, account);
+  const keptIds = new Set(kept.map((notification) => notification.identifier));
   const daily = input.permissionGranted ? dailyNotifications(input) : [];
-  const reminderBudget = Math.max(0, MAX_PENDING_NOTIFICATIONS - daily.length - kept.size);
+  const reminderBudget = Math.max(0, MAX_PENDING_NOTIFICATIONS - daily.length - kept.length);
+  // One more than fits, to tell whether the budget left any reminder out.
+  const due = account === null ? [] : soonestDueReminders(input, reminderBudget + 1, keptIds);
+  const limited = due.length > reminderBudget;
   const reminders =
-    tasksWanted && accountId !== null
-      ? soonestDueReminders(input, reminderBudget, kept).map((due) =>
-          taskReminderNotification(due, accountId),
-        )
-      : [];
+    account === null
+      ? []
+      : due
+          .slice(0, reminderBudget)
+          .map((reminder) => taskReminderNotification(reminder, account, input.precision));
   const desired = [...daily, ...reminders];
 
   const pendingById = new Map(
     input.pending.map((notification) => [notification.identifier, notification]),
   );
   const desiredIds = new Set(desired.map((notification) => notification.identifier));
-  // New or changed (different time or text): schedule. Unchanged: leave alone.
-  const schedule = desired.filter(
-    (notification) =>
-      pendingById.get(notification.identifier)?.data?.fingerprint !== notification.data.fingerprint,
-  );
-  const replaced = new Set(schedule.map((notification) => notification.identifier));
-  // Obsolete (completed, archived, edited away, other account, beyond the budget) or
-  // about to be replaced: cancel.
+  // New, changed (time, text, precision) or possibly lost (`rearm`): schedule, which
+  // replaces a pending one of the same identifier. Unchanged: leave alone.
+  const schedule = [
+    ...desired.filter(
+      (notification) =>
+        input.rearm ||
+        pendingById.get(notification.identifier)?.data?.fingerprint !==
+          notification.data.fingerprint,
+    ),
+    ...kept.flatMap((notification) => rearmedSnooze(input, notification) ?? []),
+  ];
+  // Obsolete: completed, archived, edited away, another account, or beyond the budget.
   const cancel = input.pending
     .map((notification) => notification.identifier)
-    .filter((identifier) => !kept.has(identifier))
-    .filter((identifier) => !desiredIds.has(identifier) || replaced.has(identifier));
-  return { schedule, cancel };
+    .filter((identifier) => !keptIds.has(identifier) && !desiredIds.has(identifier));
+
+  const coverage = account === null ? null : reminderCoverage(input, reminders, kept, limited);
+  return { schedule, cancel, coverage };
 }

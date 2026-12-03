@@ -18,7 +18,7 @@ import {
   upsertOccurrence,
   upsertTask,
 } from '@/features/tasks/taskRepository';
-import { getMeta, setMeta } from '@/storage/database';
+import { getMeta, LAST_SYNCED_KEY, setMeta, writeTransaction } from '@/storage/database';
 
 import type { OutboxEntry } from './outboxPlanner';
 import {
@@ -33,7 +33,6 @@ import { summarizeResults, type ResultSummary, type SyncNotice } from './syncRes
 const BATCH_SIZE = 100; // backend: apps/sync/config.py MAX_OPERATIONS_PER_SYNC
 const MAX_ROUNDS = 10;
 const CURSOR_KEY = 'sync.cursor';
-export const LAST_SYNCED_KEY = 'sync.lastSyncedAt';
 
 export interface SyncOutcome {
   notices: SyncNotice[];
@@ -93,7 +92,7 @@ async function applyResponse(
   summary: ResultSummary,
   fullResync: boolean,
 ): Promise<void> {
-  await db.withExclusiveTransactionAsync(async (txn) => {
+  await writeTransaction(db, async (txn) => {
     await removeOperations(txn, summary.settledOperationIds);
     for (const task of summary.serverTasks) {
       await rebaseTaskUpdates(txn, task.id, task.updated_at);

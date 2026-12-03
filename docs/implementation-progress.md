@@ -204,12 +204,101 @@ untested items: docs/manual-testing.md ("Notifications and task reminders").
 Known limitations:
 - **Delivery timing.** Without the exact-alarm permission, Android delays an alarm up
   to 75% of its lead time, capped at one hour, and the emulator usually delivered at the
-  end of that window. Reminders scheduled days ahead can arrive up to an hour late. The
-  fix is opt-in `SCHEDULE_EXACT_ALARM` (expo-notifications already uses exact alarms when
-  it is granted); not added without an owner decision.
+  end of that window. Reminders scheduled days ahead can arrive up to an hour late.
+  Opt-in precise timing was added in the Phase 3 closeout (below).
 - A snooze is device-local and keeps the original body ("Due today at 12:40").
 - Daily notifications are generic (a repeating notification can't carry a daily count).
-- After a force-stop, alarms return only when the app is next opened (Android policy).
+- After a force-stop, or after "Alarms & reminders" access is revoked, alarms return
+  only when the app is next opened (Android policy). A reminder that comes due while the
+  phone is off is not delivered after it restarts.
+
+### Phase 3 closeout: reminder reliability (2026-12-03, same branch, PR #6)
+
+Owner decision (2026-12-03): opt-in precise Android timing with `SCHEDULE_EXACT_ALARM`
+(never `USE_EXACT_ALARM`). Design: docs/architecture.md §4 (one SQLite writer) and §4a
+(precise timing, re-arming, coverage).
+
+| # | Increment | Status | Verification |
+|---|---|---|---|
+| 1 | Audit of expo-notifications 58.1.9 (Android): exact vs inexact is chosen per notification when it is scheduled (`canScheduleExactAlarms()`), never revisited; Expo's scheduled list is its own store and outlives cancelled alarms; re-arming only on boot and app update; `get`/`requestExactAlarmPermissionsAsync` exist. No native code or new dependency needed | Done | Source read; emulator `dumpsys alarm` |
+| 2 | `SCHEDULE_EXACT_ALARM` in `app.json` (prebuild output otherwise unchanged); "Precise reminder timing" in Settings → Notifications showing the OS state, opening "Alarms & reminders", no prompt at launch, no re-prompt, no app toggle | Done | `ReminderTiming.test.tsx`; emulator |
+| 3 | Precision in each notification's data and fingerprint: a change of access reschedules everything with unchanged ids, times and text; replacing in place instead of cancel-then-schedule | Done | `reminderPlan.test.ts`, `reminderScheduler.test.ts` (fail with precision removed from the fingerprint) |
+| 4 | First reconcile of each app process re-arms every pending notification (Expo's list can't prove an alarm exists after a revocation or force-stop); passed-but-undelivered reminders are kept, never re-armed, and only for an hour (`LATE_DELIVERY_GRACE_MINUTES`): later, their alarm is gone, so they are cancelled instead of holding a place and counting as scheduled | Done | `reminderScheduler.test.ts` (grant, decline, revoke, revoke + re-grant before reopening, force-stop, notification permission revoked separately, snooze precision; fail without re-arming), `reminderPlan.test.ts` (fails without the grace limit) |
+| 5 | Coverage: pending count, last reminder, complete-until and what limits it (`pending-limit`, `synced-occurrences`), from the planner; shown as "Scheduled reminders", warning only when limited; no table | Done | `reminderPlan.test.ts` (workloads below), `ReminderTiming.test.tsx` |
+| 6 | Expired-session "Something went wrong": root cause found and fixed (below); duplicate token refresh fixed; unexpected sync errors are logged (never tokens or bodies) | Done | `syncConcurrency.test.ts`, `client.test.ts`, `useSyncCoordinator.test.ts` (each fails on the old code) |
+| 7 | Delivery measured on the emulator with precise timing off and on (foreground, background, killed, offline, three at once, screen off, forced Doze, snooze, daily, reboot, revocation and re-grant) | Done | docs/manual-testing.md (table) |
+| 8 | Physical-phone instructions (USB `adb reverse`, loopback-only API, in-place install, 15 checks); Metro and stale-bundle notes | Done | docs/manual-testing.md, docs/development.md; **not yet performed on a phone** |
+| 9 | Consolidation and docs | Done | — |
+
+**"Something went wrong" after reopening with an expired token.** Reproduced
+deterministically in tests against real SQLite files with expo-sqlite's connection model
+(each exclusive transaction on its own connection, no busy timeout). On reopening, the
+sync request and the server-computed reads (streaks, weekly rate, profile) all got 401,
+waited for the same token refresh and were answered together. Their cache writes then
+committed while the sync transaction was between its first read (the outbox) and its
+first write (replacing categories), so that transaction failed with "database is
+locked" (`SQLITE_BUSY_SNAPSHOT`), which is not an API error and so shows the generic
+notice; the next sync succeeded. A completion tapped during a sync failed the same way.
+Fix: one writer at a time per database (`writeTransaction` / `serializeWrite` in
+`storage/database.ts`, used by every write); reads are unaffected. Separately, a request
+rejected after another request had already refreshed used to rotate the refresh token
+again (and spend the 10/minute auth throttle); it now retries with the stored token.
+Pending operations are untouched by both fixes (the outbox is only written inside the
+serialized transactions). On the emulator with the new build, reopening the app 80 minutes
+after its last use (access tokens of 1 minute on the test server) sent four requests that
+all got 401, then one refresh and four successful retries, and showed no notice. The old
+build was not run on a device for comparison.
+
+**Delivery timing (emulator, Android 16).** With precise timing on, every reminder,
+snooze and daily notification arrived within a second of its time (7 s when the alarm
+had to cold-start a killed app), including with the screen off, offline and in forced
+deep Doze. With it off, three reminders were held back and delivered together, 3–5
+minutes late, at the end of the first one's window. Details: docs/manual-testing.md.
+
+**Results (2026-12-03).** Backend unchanged: **355 tests pass**, ruff/format, strict
+mypy, `check`, no missing migrations, OpenAPI valid, client definitions current. Mobile
+**332 tests in 37 suites pass** (283 in 34 before), tsc, ESLint (0 warnings), Prettier
+clean. The Android development build (with `SCHEDULE_EXACT_ALARM`, no
+`USE_EXACT_ALARM`) succeeded and installed on the emulator. `expo-doctor` reports only
+that newer SDK 58 patch releases exist (`expo` 58.1.1 and 6 patch updates, among them
+expo-notifications 58.1.11, whose changes concern iOS and registration info only); the
+dependencies were left as they are. No dependency was added or removed. The two test
+accounts used for Phase 3 (`phase3.device@example.test`,
+`phase3-closeout@example.test`) and their data and tokens were deleted from the local
+database afterwards.
+
+**Scheduling limits** (unchanged; for an owner decision):
+- 60 pending is this app's choice: iOS keeps at most 64 per app, Android has no
+  documented limit (AOSP caps an app at 500 alarms). 60 covers task reminders, the two
+  daily notifications and snoozes.
+- Nothing schedules more while the app stays unopened (no background work, by design),
+  so coverage is as long as the 60 soonest reminders reach: one rule on 5 daily tasks
+  covers 12 days, 2 rules on 10 tasks 3 days, 2 rules on 20 tasks about a day and a
+  half. Within that, reminders are earliest-first, across midnight, and a reminder
+  beyond the 14-day horizon is never scheduled; completing or archiving frees capacity
+  for the next ones at the next reconcile (all tested).
+- Raising the cap on Android only (to ~200) would cover 20 × 2 for about 5 days; on iOS
+  it can't exceed 64. The 14-day horizon and the 30-day sync window are not the
+  binding limits for these workloads; 5 rules per task and the 7-day offset limit are
+  product rules. The coverage summary warns when the cap or the synced window ends
+  coverage early, so a limited device is visible.
+
+**Phase 3 size by category** (`c0f1f06` against `8b96901`, 67 files, +4,836/−712):
+backend production 9 files +207/−67; migrations 2 files +132; mobile production 25
+files +1,842/−370; tests 24 files +2,406/−224; generated 1 file +3/−3; docs 6 files
++246/−48. Reviewed for duplication; consolidated what was duplicated: the 14-day horizon
+arithmetic (`horizonEnd`, reused by coverage), the coverage limit computed once in the
+planner instead of re-derived by the screen, cancel-before-replace removed (scheduling
+the same identifier replaces it), and the last-sync key moved to `storage/database.ts`
+so readers don't load the API client. Nothing else was found duplicated (one planner,
+one reconciler, completion through the normal command).
+
+**Migrations and offline data.** tasks 0010 and accounts 0002 were reviewed against the
+pre-migration backup (Documents/task-app-backups): every account had the old
+`notifications_enabled` on and no `daily_reminder_time` set, so dropping them lost
+nothing; no undated one-time task has rules. The SQLite v4 upgrade (rules as JSON, queued
+operations rewritten) is covered by `database.test.ts`. No migration was rewritten and the
+database was not reset.
 
 ## RPG history (before 2026-12-02)
 
@@ -355,13 +444,10 @@ stale "busy" description after loading ended.
 - Registration and other forms show only "Invalid input." for server `non_field_errors`
   (e.g. "The password is too similar to the email."): `ApiError` maps field errors only.
   Pre-existing (same code in the RPG project), found on the emulator 2026-12-02.
-- Once, right after a relaunch with an expired access token, Today showed a generic
-  "Something went wrong" sync notice (2026-11-13). The server log showed only 401s and
-  successful retries; it did not recur and the cause is not identified. An activity
-  restart produces the same notice (fixed 2026-12-03, Phase 2.1 increment 7); whether
-  that was the cause then is not confirmed. Seen again on 2026-12-03 when the app was reopened
-  after a force-stop about 35 minutes after sign-in (access tokens last 15 minutes); the
-  next sync succeeded.
+- The "Something went wrong" notice after reopening with an expired access token
+  (2026-11-13, again 2026-12-03) was SQLite write contention, fixed in the Phase 3
+  closeout (one writer at a time; tests reproduce it). Not yet confirmed on a physical
+  phone.
 - Phase 3 reminders were checked on the emulator only: not on a physical phone (Doze,
   OEM battery savers), with a screen lock, with TalkBack, across a device time zone or DST
   change, or on iOS.
@@ -372,6 +458,7 @@ stale "busy" description after loading ended.
    docs/manual-testing.md (TalkBack swipe-through first).
 2. Choose the real application ID before any store release (docs/standalone-split.md §3).
 3. A dark splash screen (`expo-splash-screen` `dark` settings, needs a native rebuild).
-4. Decide on precise reminder timing (opt-in `SCHEDULE_EXACT_ALARM`, Phase 3 known
-   limitations), then check reminders on a physical phone under Doze.
+4. Run the physical-phone reminder checklist (docs/manual-testing.md, "Reminders on a
+   physical phone"), and decide whether to raise the 60-notification cap on Android
+   (Phase 3 closeout, scheduling limits).
 5. Next feature phase, from the deferred list (e.g. subtasks), one at a time.

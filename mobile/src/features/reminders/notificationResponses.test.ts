@@ -56,7 +56,10 @@ beforeEach(async () => {
     openToday: jest.fn(),
   };
   await addTaskWithOccurrences(db, 'a', [offset(15)], [DAY1]);
-  await createReminderReconciler(db, () => undefined).run();
+  await createReminderReconciler(db, {
+    onPermissions: () => undefined,
+    onCoverage: () => undefined,
+  }).run();
   fake.deliver(REMINDER);
 });
 

@@ -35,9 +35,13 @@ export function useReminderScheduler(): void {
   });
 
   useEffect(() => {
-    const reconciler = createReminderReconciler(db, (permission) =>
-      queryClient.setQueryData(queryKeys.notificationPermission(), permission),
-    );
+    const reconciler = createReminderReconciler(db, {
+      onPermissions: (permission, precision) => {
+        queryClient.setQueryData(queryKeys.notificationPermission(), permission);
+        queryClient.setQueryData(queryKeys.alarmPrecision(), precision);
+      },
+      onCoverage: (report) => queryClient.setQueryData(queryKeys.reminderCoverage(), report),
+    });
     setActiveReconciler(reconciler);
     void reconciler.run();
     return () => {

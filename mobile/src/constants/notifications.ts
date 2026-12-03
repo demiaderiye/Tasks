@@ -19,3 +19,11 @@ export const MAX_PENDING_NOTIFICATIONS = 60;
 
 /** "Snooze" on a task reminder shows it again this many minutes later. */
 export const SNOOZE_MINUTES = 10;
+
+/**
+ * A reminder whose time has passed stays pending this long, in case its alarm is
+ * inexact and still on its way (Android delivers those at most an hour late). After
+ * that it is cancelled: its alarm was dropped (a force-stop or a revoked exact-alarm
+ * access) and it would otherwise hold a place in the budget and count as scheduled.
+ */
+export const LATE_DELIVERY_GRACE_MINUTES = 60;

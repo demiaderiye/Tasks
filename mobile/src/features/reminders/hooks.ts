@@ -1,9 +1,14 @@
-import { useQuery } from '@tanstack/react-query';
+import { skipToken, useQuery } from '@tanstack/react-query';
 
 import { queryKeys } from '@/features/tasks/queryKeys';
 
 import { loadNotificationPreferences } from './notificationPreferences';
-import { getNotificationPermission, type NotificationPermission } from './reminderScheduler';
+import {
+  getAlarmPrecision,
+  getNotificationPermission,
+  type CoverageReport,
+  type NotificationPermission,
+} from './reminderScheduler';
 
 /**
  * This device's notification permission. Every reminder reconcile (app start, foreground,
@@ -15,6 +20,26 @@ export function useNotificationPermission() {
     queryKey: queryKeys.notificationPermission(),
     queryFn: getNotificationPermission,
     networkMode: 'always',
+  });
+}
+
+/** Whether this device's alarms are exact; refreshed like the permission above. */
+export function useAlarmPrecision() {
+  return useQuery({
+    queryKey: queryKeys.alarmPrecision(),
+    queryFn: getAlarmPrecision,
+    networkMode: 'always',
+  });
+}
+
+/**
+ * How far pending task reminders reach, as the last reconcile planned it. Written only by
+ * the reconciler (undefined until its first run): the plan is the single source.
+ */
+export function useReminderCoverage() {
+  return useQuery<CoverageReport>({
+    queryKey: queryKeys.reminderCoverage(),
+    queryFn: skipToken,
   });
 }
 

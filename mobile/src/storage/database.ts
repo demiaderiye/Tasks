@@ -123,6 +123,40 @@ const MIGRATIONS: readonly string[] = [
   `,
 ];
 
+// ------------------------------------------------------------------ writes
+
+type TransactionTask = Parameters<SQLiteDatabase['withExclusiveTransactionAsync']>[0];
+
+const writeQueues = new WeakMap<SQLiteDatabase, Promise<unknown>>();
+
+/**
+ * Runs `write` after every write already started on `db`: one writer at a time.
+ *
+ * expo-sqlite runs each exclusive transaction on a connection of its own, and SQLite
+ * fails a write that meets another connection's open transaction with "database is
+ * locked". A transaction that read first fails the same way at its first write if another
+ * connection committed in between (SQLITE_BUSY_SNAPSHOT), which no busy timeout can
+ * resolve; and a busy timeout would block the one native thread every expo-sqlite call
+ * shares. Reopening the app with an expired access token made this common: the sync and
+ * the server-computed reads wait for one token refresh, then their writes land together.
+ *
+ * Inside a transaction, write through its `txn` only: a write queued on `db` would wait
+ * for the transaction it is part of.
+ */
+export function serializeWrite<T>(db: SQLiteDatabase, write: () => Promise<T>): Promise<T> {
+  const result = (writeQueues.get(db) ?? Promise.resolve()).then(write, write);
+  writeQueues.set(
+    db,
+    result.catch(() => undefined),
+  );
+  return result;
+}
+
+/** An exclusive transaction, after any write in progress (see `serializeWrite`). */
+export function writeTransaction(db: SQLiteDatabase, task: TransactionTask): Promise<void> {
+  return serializeWrite(db, () => db.withExclusiveTransactionAsync(task));
+}
+
 /** `targetVersion` is for tests that build an older database and then upgrade it. */
 export async function migrateDatabase(
   db: SQLiteDatabase,
@@ -132,7 +166,7 @@ export async function migrateDatabase(
   const row = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
   const currentVersion = row?.user_version ?? 0;
   for (let version = currentVersion; version < targetVersion; version += 1) {
-    await db.withExclusiveTransactionAsync(async (txn) => {
+    await writeTransaction(db, async (txn) => {
       await txn.execAsync(MIGRATIONS[version] ?? '');
       await txn.execAsync(`PRAGMA user_version = ${version + 1}`);
     });
@@ -141,12 +175,18 @@ export async function migrateDatabase(
 
 /** Remove all user data, e.g. on logout, so the next account starts clean. */
 export async function clearUserData(db: SQLiteDatabase): Promise<void> {
-  await db.withExclusiveTransactionAsync(async (txn) => {
+  await writeTransaction(db, async (txn) => {
     await txn.execAsync(
       'DELETE FROM occurrences; DELETE FROM tasks; DELETE FROM categories; DELETE FROM outbox; DELETE FROM meta;',
     );
   });
 }
+
+/**
+ * When the last sync finished (ISO), written by the sync engine. Here rather than in the
+ * engine so readers (sync status, reminder coverage) do not load the API client.
+ */
+export const LAST_SYNCED_KEY = 'sync.lastSyncedAt';
 
 export async function getMeta(db: SQLiteDatabase, key: string): Promise<string | null> {
   const row = await db.getFirstAsync<{ value: string }>('SELECT value FROM meta WHERE key = ?', [
@@ -156,12 +196,14 @@ export async function getMeta(db: SQLiteDatabase, key: string): Promise<string |
 }
 
 export async function setMeta(db: SQLiteDatabase, key: string, value: string): Promise<void> {
-  await db.runAsync(
-    'INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
-    [key, value],
+  await serializeWrite(db, () =>
+    db.runAsync(
+      'INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+      [key, value],
+    ),
   );
 }
 
 export async function deleteMeta(db: SQLiteDatabase, key: string): Promise<void> {
-  await db.runAsync('DELETE FROM meta WHERE key = ?', [key]);
+  await serializeWrite(db, () => db.runAsync('DELETE FROM meta WHERE key = ?', [key]));
 }

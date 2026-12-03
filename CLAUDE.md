@@ -38,7 +38,9 @@ and *current* streak (always computed) vs *longest* streak (stored, never lowere
   `taskCommands.ts` plus the sync outbox (categories and profile are online-only API
   calls; streaks and the weekly completion rate have a read-only SQLite cache via
   `storage/jsonCache.ts`). Upcoming reads the synced occurrence window. Server state
-  uses TanStack Query; Zustand only for session and sync status.
+  uses TanStack Query; Zustand only for session and sync status. Every SQLite write goes
+  through `writeTransaction` / `serializeWrite` (`storage/database.ts`): expo-sqlite has
+  no busy timeout, so concurrent writers fail with "database is locked".
 - Notifications (docs/architecture.md §4a): reminder *rules* are `TaskReminder` rows that
   travel nested in the task; delivery is local notifications only. One reconciler,
   `features/reminders/reminderScheduler.ts`, applies the pure plan in `reminderPlan.ts`
@@ -46,7 +48,9 @@ and *current* streak (always computed) vs *longest* streak (stored, never lowere
   expands recurrence. Taps and actions go through `notificationResponses.ts`, and
   Complete uses the normal completion command. Delivery preferences are per device
   (`notificationPreferences.ts`), never account settings. No push service, no server-side
-  scheduling, no exact-alarm permission.
+  scheduling. Precise timing is the opt-in OS `SCHEDULE_EXACT_ALARM` access (never
+  `USE_EXACT_ALARM`), shown as it is, with no app toggle; Expo's scheduled list doesn't
+  prove an alarm exists, so the first reconcile of each process re-arms.
 
 ### Server-computed values
 - The mobile client is untrusted: streaks, the weekly completion rate and every other

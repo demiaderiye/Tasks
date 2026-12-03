@@ -23,6 +23,45 @@ Three terminals from the repo root (first-time setup is in `docs/development.md`
      `docs/development.md`).
    - Afterwards: `npx expo start --dev-client`, then open Task App on the emulator.
 
+### Physical Android phone
+
+The phone reaches the PC over USB with `adb reverse`: its `localhost:8081` (Metro) and
+`localhost:8001` (API) are forwarded to the PC's loopback, so the API and database need
+not listen on the network at all. Never forward these ports on a router or expose them
+through a tunnel service.
+
+1. Enable USB debugging on the phone (Settings → About phone → tap Build number 7 times;
+   Developer options → USB debugging), connect it, accept the prompt, and check that
+   `adb devices` lists it as `device`.
+2. **API on loopback only** (in `backend/`):
+   `.venv/Scripts/python manage.py runserver 127.0.0.1:8001`. `localhost` is in
+   `DJANGO_ALLOWED_HOSTS`. If the emulator setup above is already running the API on
+   `0.0.0.0:8001`, it works too, but it is reachable from the local network.
+3. **Forward the ports:** `adb -d reverse tcp:8081 tcp:8081` and
+   `adb -d reverse tcp:8001 tcp:8001` (`-d` = the USB device, when an emulator also runs).
+   Repeat after reconnecting the cable or restarting adb.
+4. **Metro for the phone** (in `mobile/`, PowerShell). Stop any other Metro on 8081 first
+   (`Get-NetTCPConnection -LocalPort 8081 -State Listen`), because the phone loads
+   whatever answers there:
+   ```
+   $env:EXPO_PUBLIC_API_URL = "http://localhost:8001/api/v1"
+   npx expo start --dev-client --port 8081 --clear
+   ```
+   The environment value overrides `mobile/.env` (which targets the emulator's
+   `10.0.2.2`); `--clear` makes Metro rebuild the bundle with it.
+5. **Install or update** (from the repo root). The development APK is
+   `mobile/android/app/build/outputs/apk/debug/app-debug.apk` (all four ABIs), package
+   `com.taskapp.app`, signed with this PC's debug key (certificate SHA-256
+   `FA:C6:17:45:DC:09:03:78:6F:B9:ED:E6:2A:96:2B:39:9F:73:48:F0:BB:6F:89:9B:83:32:66:75:91:03:3B:9C`).
+   - Rebuild it if needed: `cd mobile/android; ./gradlew assembleDebug` (keep
+     `android/local.properties`, see docs/development.md).
+   - Update in place, keeping the app's data: `adb -d install -r <path to the APK>`.
+   - If that fails with `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, the installed copy was
+     signed with another key. **Stop:** installing this build would need an uninstall,
+     which erases the app's local data, including changes not yet synced.
+6. Open Task App on the phone. A red "Unable to load script" screen means it can't reach
+   Metro: check step 3. Sign in; the API terminal should log the requests.
+
 **Tools for checking what the server did:**
 - **API docs:** http://localhost:8001/api/v1/docs/ lets you call any endpoint by hand.
   Log in through `auth/login`, then click Authorize and paste the access token.
@@ -154,9 +193,117 @@ window in 3 of 4 cases (12:25 → 12:29:16, a 1 m 49 s window → +1 m 49 s, a 1
 → +1 m 3 s); two alarms batched together arrived 2.5 minutes after the earlier one. Since
 reminders are scheduled up to 14 days ahead, most carry the full one-hour window.
 
-- [ ] **Untested:** a physical device (Doze, OEM battery savers), the lock screen with a
+Precise timing and reminder coverage (Phase 3 closeout, 2026-12-03, same emulator,
+rebuilt APK with `SCHEDULE_EXACT_ALARM`). Alarm types from `dumpsys alarm`; delivery
+times from `logcat -b events` (`notification_enqueue`), against the emulator's clock.
+- [x] Settings → Notifications on Android 16 starts with "Precise reminder timing: Off"
+      (denied by default); no prompt at launch. Allow precise timing opened the system
+      "Alarms & reminders" page for Task App; after turning it on and going back: "On.
+      Reminders arrive at the time you set." and every pending reminder was rescheduled
+      exact.
+- [x] "Scheduled reminders" showed the pending count and last time ("3 task reminders
+      scheduled; the last one is on Thu, Dec 3 at 14:35").
+- [x] Approximate alarms: `RTC_WAKEUP`, `flags=0x20`, a window of about 75% of the lead
+      time (a daily one: capped at 1 h). Exact alarms: `RTC_WAKEUP`, `window=0`,
+      `exactAllowReason=permission`, `flags=0x5` (`setExactAndAllowWhileIdle`), for task
+      reminders, snoozes and the daily planning notification alike.
+- [x] Revoking "Alarms & reminders" in system settings stopped the app (`am_kill:
+      schedule_exact_alarm revoked`) and cancelled all its alarms, while Expo's stored
+      list still held them; a reminder due meanwhile did not fire. Opening the app re-armed
+      them as approximate before any JavaScript ran (Android 15+ sends `BOOT_COMPLETED`
+      to an app leaving the stopped state, and Expo re-arms on it), dropping the one whose
+      time had passed. Granting again from the app rescheduled them exact at once; the
+      grant does not stop the app.
+- [x] Reboot (app not opened afterwards): Expo's boot receiver re-armed a reminder and a
+      snooze as exact about 40 s after boot; both arrived on time. A reminder that came
+      due while the emulator was off was not delivered after boot (Expo drops one-time
+      triggers in the past).
+- [x] Reopening with an access token expired 80 minutes earlier: the profile, streaks,
+      weekly-rate and sync requests all got 401, one token refresh followed, all four were
+      retried and succeeded; no "Something went wrong" notice.
+
+| Precision | App state | Requested | Delivered | Late by |
+|---|---|---|---|---|
+| Approximate | Foreground | 14:33, 14:34, 14:35 | 14:38:13.4 / 13.5 / 14.0 (batched) | 5 m 13 s / 4 m 13 s / 3 m 14 s |
+| Approximate | Process killed, airplane mode, screen off, unplugged, forced deep Doze | 17:06, 17:07 | 17:11:05.63 / 05.65 (batched) | 5 m 6 s / 4 m 6 s |
+| Exact | Foreground | 14:45 | 14:45:00.78 | 0.8 s |
+| Exact | Background | 14:46 | 14:46:00.32 | 0.3 s |
+| Exact | Process killed (`am kill`, as when removed from Recents) | 14:47 | 14:47:07.06 | 7.1 s (cold start of the app) |
+| Exact | Background, airplane mode | 14:48 | 14:48:00.44 | 0.4 s |
+| Exact | Background, screen off, three at once | 16:08 ×3 | 16:08:00.16–.18 | 0.2 s |
+| Exact | Screen off | 16:09 | 16:09:00.13 | 0.1 s |
+| Exact | Screen off, unplugged, forced deep Doze | 16:12 | 16:12:00.10 | 0.1 s |
+| Exact | Snooze (tapped 16:13:18.99) | 16:23:18.99 | 16:23:19.22, after a reboot | 0.2 s |
+| Exact | After reboot, app not opened | 16:20 | 16:20:00.77 | 0.8 s |
+| Exact | After revoke, reopen and re-grant | 16:56 | 16:56:00.37 | 0.4 s |
+| Exact | Daily planning, background | 16:58 | 16:58:00.26 | 0.3 s (re-armed exact for the next day) |
+
+These are emulator figures; Android doesn't promise second-level delivery, and phones
+with vendor battery managers may differ (physical-phone checklist below).
+Not measured on the emulator: a screen lock with a PIN (the emulator has none set).
+
+- [ ] **Untested:** a physical device (OEM battery savers), the lock screen with a
       screen lock set (content shows, actions require unlocking), TalkBack on the
-      Reminders sheet, a time zone or DST change on the device, iOS.
+      Reminders sheet and the precise timing section, a time zone or DST change on the
+      device, iOS.
+
+### Reminders on a physical phone
+
+**None of these has been performed yet** (2026-12-03). Setup: "Physical Android phone"
+above. Note the phone model, Android version and, for each delivery, the requested
+time and the time it arrived (the notification shade shows minutes; for seconds run
+`adb -d logcat -b events -v time -s notification_enqueue` while testing).
+
+1. [ ] **Install or update:** step 5 of the setup; the app opens signed in, with its tasks
+   and any unsynced changes still there.
+2. [ ] **Backend:** Settings → Profile shows your account; creating a task makes the API
+   terminal log `POST /api/v1/sync/`.
+3. [ ] **Notification permission:** add a task with a reminder and save: Android asks
+   once; Allow. Settings → Notifications reads "Permission: Allowed".
+4. [ ] **Precise alarm access:** Settings → Notifications → "Precise reminder timing"
+   reads "Off…" (Android 14+ default). Allow precise timing opens the "Alarms &
+   reminders" page for Task App; turn it on and go back: it reads "On. Reminders arrive
+   at the time you set." Declining instead leaves it Off with "Precise timing is still
+   off…", and the app doesn't ask again by itself.
+5. [ ] **Schedule a reminder:** a task due today about 5 minutes ahead with "At the due
+   time". "Scheduled reminders" counts it and names its time. It arrives on the minute
+   with precise timing on, or within about 75% of the lead time (at most an hour) late
+   with it off.
+6. [ ] **Screen locked** (with a PIN or pattern set): schedule one 3 minutes ahead and lock
+   the phone. The lock screen shows the task title and "Due today at HH:MM", never the
+   description; Complete and Snooze ask to unlock first (both open the app).
+7. [ ] **Background:** press Home, wait for a reminder; then remove the app from Recents
+   and wait for another. Both arrive.
+8. [ ] **Offline:** airplane mode on, wait for a reminder: it arrives. Tap Complete: the
+   occurrence shows Done. Airplane mode off: the completion syncs (the server's
+   completion has `source: offline_sync`).
+9. [ ] **Snooze:** tap Snooze 10 min: the app opens, the notification goes away and comes
+   back 10 minutes later (on the minute with precise timing).
+10. [ ] **Complete:** tap Complete: the app opens, the occurrence is Done, the
+    notification is dismissed and the task's later reminders for that occurrence are
+    cancelled.
+11. [ ] **Battery saver and Doze:** turn on Battery Saver, schedule a reminder 10 minutes
+    ahead, lock the phone and leave it unplugged and still. Record the delay with precise
+    timing on and off. Note the app's battery setting (Settings → Apps → Task App →
+    Battery: Optimized / Unrestricted) and any vendor battery manager.
+12. [ ] **Permission revocation:**
+    - Alarms & reminders off (system settings): Android stops the app. Reminders
+      scheduled meanwhile don't fire until the app is opened; on opening, Precise
+      reminder timing reads Off and reminders are rescheduled approximately. Turn it on
+      again: On, rescheduled exactly.
+    - Notifications off (system settings): back in the app, "Not allowed", and the
+      "Scheduled reminders" summary is gone. On again: everything is scheduled again.
+13. [ ] **Reboot:** schedule reminders 5 and 15 minutes ahead, restart the phone and unlock
+    it without opening the app. Both arrive (re-armed by the boot receiver).
+14. [ ] **Device time zone change:** Settings → System → Date & time → turn off automatic
+    time zone, pick another zone, reopen the app. Task reminders keep the task's zone
+    (a 09:00 Chicago task still fires at 09:00 Chicago time, a different time on the
+    phone's clock); daily planning and review follow the phone's clock. Restore the
+    automatic zone afterwards.
+15. [ ] **TalkBack on reminder controls:** with TalkBack on, swipe through the task form's
+    Reminders section (presets, Custom, each rule's Edit and Remove) and Settings →
+    Notifications (switches, "Scheduled reminders", "Precise reminder timing" and its
+    button). Each element is announced with a name and role; nothing is skipped.
 
 ### Streaks
 

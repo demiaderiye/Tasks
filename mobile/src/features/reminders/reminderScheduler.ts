@@ -3,9 +3,11 @@
  *
  * Notifications are native scheduled local notifications: they fire offline and without
  * the app running, and Android re-arms them after a reboot (expo-notifications declares
- * RECEIVE_BOOT_COMPLETED). Delivery uses inexact alarms: the app does not ask for the
- * exact-alarm permission (Android 14 denies it by default), so Android may deliver a
- * reminder up to 75% of its lead time late, at most an hour (docs/architecture.md §4a).
+ * RECEIVE_BOOT_COMPLETED). expo-notifications uses an exact alarm when the app may
+ * schedule them (the optional "Alarms & reminders" access, SCHEDULE_EXACT_ALARM) and an
+ * approximate one otherwise, which Android may deliver up to about an hour late. It
+ * decides when a notification is scheduled and never revisits it, so precision is part
+ * of the plan (docs/architecture.md §4a).
  *
  * Reconciling compares the plan with what is pending and only schedules, replaces or
  * cancels the differences. It runs through one coalescing runner per mounted scheduler
@@ -18,11 +20,14 @@ import * as SecureStore from 'expo-secure-store';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { Platform } from 'react-native';
 
+import type { IsoDate } from '@/api/types';
 import { SNOOZE_MINUTES } from '@/constants/notifications';
+import { OCCURRENCE_WINDOW_DAYS } from '@/constants/tasks';
 import { getCachedProfile } from '@/features/settings/profileCache';
 import { getOpenOccurrenceKeys, getReminderCandidates } from '@/features/tasks/taskRepository';
-import { deviceTimeZone } from '@/lib/dates';
+import { addDaysToIsoDate, deviceTimeZone, todayInTimeZone } from '@/lib/dates';
 import { createSerialRunner, type SerialRunner } from '@/lib/serialRunner';
+import { getMeta, LAST_SYNCED_KEY } from '@/storage/database';
 
 import { loadNotificationPreferences } from './notificationPreferences';
 import {
@@ -30,10 +35,12 @@ import {
   isOwnNotification,
   planNotificationChanges,
   snoozeIdentifier,
+  type AlarmPrecision,
   type NotificationChannel,
   type NotificationData,
   type PendingNotification,
   type PlannedNotification,
+  type ReminderCoverage,
 } from './reminderPlan';
 
 const CHANNELS: Record<
@@ -110,6 +117,26 @@ export async function requestPermissionIfUndetermined(): Promise<NotificationPer
   return current === 'undetermined' ? requestNotificationPermission() : current;
 }
 
+/**
+ * Whether alarms scheduled now are exact. Only Android 12+ can withhold it; it is always
+ * exact below Android 12 and reported as granted on iOS. Read on every reconcile, so a
+ * change made in system settings is picked up when the app returns to the foreground.
+ */
+export async function getAlarmPrecision(): Promise<AlarmPrecision> {
+  const { granted } = await Notifications.getExactAlarmPermissionsAsync();
+  return granted ? 'exact' : 'approximate';
+}
+
+/**
+ * Opens Android's "Alarms & reminders" page for this app and resolves when the user comes
+ * back; only for an explicit tap in Settings, never on its own. Revoking access there
+ * makes Android stop the app, so that outcome is read on the next start instead.
+ */
+export async function requestExactAlarmAccess(): Promise<AlarmPrecision> {
+  const { granted } = await Notifications.requestExactAlarmPermissionsAsync();
+  return granted ? 'exact' : 'approximate';
+}
+
 // ------------------------------------------------------------------ native setup
 
 let setup: Promise<void> | null = null;
@@ -161,6 +188,11 @@ export function configureNotificationPresentation(): void {
 
 const DAILY_KINDS = ['dailyPlanning', 'dailyReview'] as const;
 
+// Data written before precision was recorded was scheduled without the exact-alarm
+// permission, which the app did not declare then.
+const parsePrecision = (raw: unknown): AlarmPrecision =>
+  raw === 'exact' ? 'exact' : 'approximate';
+
 /** Notification data written by this version, validated (data is untrusted input). */
 export function parseNotificationData(raw: unknown): NotificationData | null {
   if (typeof raw !== 'object' || raw === null) return null;
@@ -184,11 +216,14 @@ export function parseNotificationData(raw: unknown): NotificationData | null {
       taskId,
       occurrenceKey,
       fireAt,
+      precision: parsePrecision(data.precision),
       fingerprint: data.fingerprint,
     };
   }
   const daily = DAILY_KINDS.find((kind) => kind === data.kind);
-  return daily ? { kind: daily, fingerprint: data.fingerprint } : null;
+  return daily
+    ? { kind: daily, precision: parsePrecision(data.precision), fingerprint: data.fingerprint }
+    : null;
 }
 
 function toRequest(planned: PlannedNotification): Notifications.NotificationRequestInput {
@@ -219,13 +254,51 @@ function toRequest(planned: PlannedNotification): Notifications.NotificationRequ
 
 // ------------------------------------------------------------------ reconciling
 
+/** The last reconcile's view of task reminder delivery, for Settings. */
+export type CoverageReport =
+  | { state: 'current'; coverage: ReminderCoverage | null }
+  /** The last reconcile failed: pending reminders may not match the tasks. */
+  | { state: 'failed' };
+
+/** Where a reconciler publishes what it read and planned (the query cache, in the app). */
+export interface ReminderStatusListener {
+  onPermissions(permission: NotificationPermission, precision: AlarmPrecision): void;
+  onCoverage(report: CoverageReport): void;
+}
+
+/**
+ * The notification store (what getAllScheduledNotificationsAsync lists) can outlive the
+ * OS alarms behind it: revoking exact-alarm access cancels the exact ones, and a
+ * force-stop cancels all of them (Android 15+ re-arms on the next launch through the boot
+ * receiver, older versions do not). Nothing can list the alarms that really exist, so the
+ * first reconcile of each app process schedules everything again.
+ */
+let rearmedThisProcess = false;
+
+/** Test-only: start as a fresh app process. */
+export function resetProcessStateForTests(): void {
+  rearmedThisProcess = false;
+}
+
+/**
+ * The last occurrence date this device holds: the server sends OCCURRENCE_WINDOW_DAYS
+ * from the day of the sync in the account's zone; one day less covers a zone ahead of
+ * the device's.
+ */
+async function syncedThrough(db: SQLiteDatabase, zone: string): Promise<IsoDate | null> {
+  const lastSynced = await getMeta(db, LAST_SYNCED_KEY);
+  if (lastSynced === null) return null;
+  return addDaysToIsoDate(todayInTimeZone(zone, new Date(lastSynced)), OCCURRENCE_WINDOW_DAYS - 1);
+}
+
 async function reconcileOnce(
   db: SQLiteDatabase,
   isDisposed: () => boolean,
-  onPermission: (permission: NotificationPermission) => void,
+  listener: ReminderStatusListener,
 ): Promise<void> {
   const permission = await getNotificationPermission();
-  onPermission(permission);
+  const precision = await getAlarmPrecision();
+  listener.onPermissions(permission, precision);
   const preferences = loadNotificationPreferences();
   const now = new Date();
   const zone = deviceTimeZone();
@@ -237,10 +310,14 @@ async function reconcileOnce(
     .filter((request) => isOwnNotification(request.identifier))
     .map((request) => ({
       identifier: request.identifier,
+      title: request.content.title ?? '',
+      body: request.content.body ?? '',
       data: parseNotificationData(request.content.data),
     }));
+  const synced = await syncedThrough(db, zone);
   if (isDisposed()) return;
 
+  const rearm = !rearmedThisProcess;
   const changes = planNotificationChanges({
     candidates,
     pending,
@@ -249,6 +326,9 @@ async function reconcileOnce(
     preferences,
     permissionGranted: permission === 'granted',
     deviceTimeZone: zone,
+    precision,
+    rearm,
+    syncedThrough: synced,
   });
   if (changes.schedule.length > 0) await ensureNotificationSetup();
   for (const identifier of changes.cancel) {
@@ -259,6 +339,8 @@ async function reconcileOnce(
     if (isDisposed()) return;
     await Notifications.scheduleNotificationAsync(toRequest(planned));
   }
+  if (rearm) rearmedThisProcess = true;
+  listener.onCoverage({ state: 'current', coverage: changes.coverage });
   if (profile !== null) await dismissClosedReminders(db, profile.id, isDisposed);
 }
 
@@ -297,16 +379,19 @@ async function dismissClosedReminders(
  */
 export function createReminderReconciler(
   db: SQLiteDatabase,
-  onPermission: (permission: NotificationPermission) => void,
+  listener: ReminderStatusListener,
 ): SerialRunner {
   const runner: SerialRunner = createSerialRunner(async () => {
     try {
-      await reconcileOnce(db, () => runner.isDisposed, onPermission);
+      await reconcileOnce(db, () => runner.isDisposed, listener);
     } catch (error) {
       // Once disposed, a failure is the closed database of an unmounted tree: expected,
       // and the remounted reconciler covers it. Otherwise reminders are best effort: a
-      // scheduling failure must never break task actions, so it is logged, not thrown.
-      if (!runner.isDisposed) console.warn('Could not update notifications', error);
+      // scheduling failure must never break task actions, so it is logged and shown in
+      // Settings, not thrown.
+      if (runner.isDisposed) return;
+      console.warn('Could not update notifications', error);
+      listener.onCoverage({ state: 'failed' });
     }
   });
   return runner;
@@ -369,7 +454,12 @@ export async function snoozeReminder(notification: Notifications.Notification): 
     channel: 'task-reminders',
     title: notification.request.content.title ?? '',
     body: notification.request.content.body ?? '',
-    data: { ...data, fireAt: fireAt.toISOString(), fingerprint: `snooze|${fireAt.toISOString()}` },
+    data: {
+      ...data,
+      fireAt: fireAt.toISOString(),
+      precision: await getAlarmPrecision(),
+      fingerprint: `snooze|${fireAt.toISOString()}`,
+    },
     trigger: { type: 'date', at: fireAt },
   };
   await ensureNotificationSetup();

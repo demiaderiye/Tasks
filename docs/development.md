@@ -145,8 +145,24 @@ npm run android             # expo run:android — builds a development build an
 
 The app uses native modules (SQLite, SecureStore), so it needs a development build rather
 than Expo Go. On Windows set `JAVA_HOME` to Android Studio's `jbr` folder and
-`ANDROID_HOME` to the SDK if they are not already configured. On a physical device set
-`EXPO_PUBLIC_API_URL` to your machine's LAN IP and add it to `DJANGO_ALLOWED_HOSTS`.
+`ANDROID_HOME` to the SDK if they are not already configured. For a physical phone use
+USB and `adb reverse` (docs/manual-testing.md, "Physical Android phone") rather than
+exposing the API on the network.
+
+**Which Metro serves the app.** The development build has no launcher of its own: it
+loads its JavaScript from `10.0.2.2:8081` on the emulator (the PC's port 8081) and from
+`localhost:8081` on a phone. Whatever Metro listens on 8081 serves it, even one started
+days ago for another checkout or with another `EXPO_PUBLIC_API_URL`, and the app then
+runs that old bundle without any error. Before testing a change:
+
+- list the listeners (`Get-NetTCPConnection -LocalPort 8081,8082 -State Listen`, then
+  `Get-CimInstance Win32_Process -Filter "ProcessId=<pid>"` for the command line) and run
+  one Metro for this repo on 8081: `cd mobile; npx expo start --dev-client --port 8081`
+  (add `--clear` after changing `.env` or `EXPO_PUBLIC_*` values, which are inlined into
+  the bundle);
+- to use another port, point the app at it: the dev menu (`adb shell input keyevent 82`)
+  → Change Bundle Location, e.g. `localhost:8090` with `adb reverse tcp:8090
+  tcp:8090`.
 
 **Windows path length:** with the SDK's default CMake 3.22.1, the native build fails with
 `ninja: error: mkdir(...): No such file or directory` on long project paths (its bundled

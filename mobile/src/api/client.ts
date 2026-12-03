@@ -26,10 +26,11 @@ let refreshInFlight: Promise<string | null> | null = null;
 
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const { authenticated = true } = options;
-  const response = await send(path, options, authenticated ? await tokenStorage.getAccess() : null);
+  const access = authenticated ? await tokenStorage.getAccess() : null;
+  const response = await send(path, options, access);
 
   if (response.status === 401 && authenticated) {
-    const refreshedAccess = await refreshAccessToken();
+    const refreshedAccess = await refreshAccessToken(access);
     if (!refreshedAccess) {
       onAuthFailure();
       throw await toApiError(response);
@@ -85,7 +86,17 @@ async function toApiError(response: Response): Promise<ApiError> {
   });
 }
 
-function refreshAccessToken(): Promise<string | null> {
+/**
+ * A usable access token after `rejected` got a 401. A request answered after another
+ * request's refresh finished was sent with the old token: it retries with the stored
+ * one, because refreshing again would rotate the refresh token for nothing and spend
+ * the auth throttle (a throttled refresh ends the session).
+ */
+async function refreshAccessToken(rejected: string | null): Promise<string | null> {
+  if (!refreshInFlight) {
+    const current = await tokenStorage.getAccess();
+    if (current !== null && current !== rejected) return current;
+  }
   refreshInFlight ??= performRefresh().finally(() => {
     refreshInFlight = null;
   });

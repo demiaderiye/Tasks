@@ -287,6 +287,16 @@ each has its own spoken description. The headline percentage is the server's.
   database while a sync may still be running on it. The unmounted coordinator ignores
   that run's outcome (no notice, no further database reads), and the new one syncs on
   mount.
+- **One SQLite writer at a time.** expo-sqlite runs each exclusive transaction on a
+  connection of its own with no busy timeout, so a write meeting another connection's
+  transaction fails with "database is locked", and so does a transaction whose snapshot
+  another connection changed between its first read and first write
+  (SQLITE_BUSY_SNAPSHOT). Every write therefore goes through the per-database queue in
+  `storage/database.ts` (`writeTransaction`, `serializeWrite`); reads don't wait. This was
+  the "Something went wrong" after reopening the app with an expired access token: the
+  sync and the server-computed reads waited for one token refresh and then wrote at the
+  same moment (implementation-progress, Phase 3 closeout). The API client also refreshes
+  only once for requests rejected with the same token.
 
 ## 4a. Notifications and task reminders
 
@@ -321,11 +331,21 @@ server-side scheduler, push token or notification table.
 2. `reminderPlan.planNotificationChanges` (pure) works out the desired set and diffs it
    against what is pending. Identity is `task-reminder:<occurrence key>:<rule id>`
    (`task-snooze:<occurrence key>`, `daily-planning`, `daily-review`), and each carries
-   a fingerprint of its time and text, so an unchanged reminder is left alone and a
-   changed one replaces itself. No blanket cancel-and-recreate.
+   a fingerprint of its time, text, account and alarm precision, so an unchanged
+   reminder is left alone and a changed one is scheduled again under the same
+   identifier, which replaces it in place. No blanket cancel-and-recreate.
 3. Cancel the obsolete, schedule the new, and dismiss delivered reminders whose
    occurrence was completed or archived meanwhile. Only this app's identifiers are ever
-   touched.
+   touched. The plan also reports the device's reminder coverage (below).
+
+- **Expo's list is not proof that an alarm exists.** `getAllScheduledNotificationsAsync`
+  reads expo-notifications' own store, which outlives the alarms: revoking "Alarms &
+  reminders" access cancels the app's exact alarms, a force-stop cancels all of them
+  (Android 14 and older keep them cancelled until the app is opened or the phone
+  restarts), and Expo re-arms only on boot and app update. So the first reconcile of
+  every app process schedules everything again (`rearm`), which re-registers the alarm
+  under the same identifier; later reconciles in the process diff against the store.
+  It costs one native call per pending notification (at most 60) once per process.
 
 - **Fire times.** A time of day is wall time on the occurrence's date in the task's zone.
   An offset counts whole days as calendar days ("1 day before" a 09:00 task is 09:00 the
@@ -333,7 +353,17 @@ server-side scheduler, push token or notification table.
   the server (`zonedDateTimeToInstant`). Passed reminders are skipped.
 - **Limits.** At most `MAX_PENDING_NOTIFICATIONS` (60, under iOS's 64) pending, within
   `SCHEDULING_HORIZON_DAYS` (14); the soonest win and later ones are scheduled by later
-  reconciles. Planning visits reminders in order of a cheap lower bound on their fire
+  reconciles. 60 is an app choice, not an Android limit (Android caps an app at 500
+  alarms); it is shared with the daily notifications and snoozes, and nothing schedules
+  more while the app stays unopened, so a heavy schedule (20 tasks × 2 rules a day) is
+  covered for about a day and a half (analysis: implementation-progress, Phase 3
+  closeout).
+- **Coverage.** The plan reports how many task reminders are pending, the last one, and
+  until when coverage is complete: the horizon, or less when the pending limit cut the
+  list (`pending-limit`) or occurrences are synced only up to an earlier date
+  (`synced-occurrences`). Settings → Notifications shows it ("Scheduled reminders") and
+  warns only in those two cases; the last reminder's date is stated separately from the
+  guarantee, so a sparse schedule isn't read as limited. Planning visits reminders in order of a cheap lower bound on their fire
   time and stops once nothing later can make the cut, so its cost follows the budget,
   not the number of tasks and days (150 tasks × 30 synced days: ~90 ms in Node; it was
   3.4 s before this and the Intl formatter cache in `lib/dates.ts`).
@@ -347,7 +377,10 @@ server-side scheduler, push token or notification table.
 - **Offline.** Completing, reopening, archiving or editing offline changes SQLite and the
   outbox first, then reconciles, so reminders follow local state with no network.
 - **Kept while pending.** Snoozes, and reminders whose time has passed but that Android
-  has not delivered yet (inexact alarms), are kept while their occurrence is open.
+  has not delivered yet (inexact alarms), are kept while their occurrence is open, for at
+  most `LATE_DELIVERY_GRACE_MINUTES` (60, Android's cap on inexact delay) past their
+  time. Later than that their alarm is gone (a force-stop or a revoked exact access), so
+  they are cancelled rather than holding a place and counting as scheduled.
 
 **Responses** (`notificationResponses.ts`, wired in `useReminderScheduler`): the payload is
 validated (it is untrusted input) and must belong to the signed-in account; otherwise the
@@ -370,16 +403,34 @@ prompt or the system settings. A revocation is noticed at the next reconcile
 (foreground), which cancels everything pending; reminders stay saved on the task.
 
 **Channels (Android).** `task-reminders` (high importance), `daily-planning`,
-`daily-review`, created before the first prompt (Android 13+ needs one to ask). No
-exact-alarm permission: Android 14 denies `SCHEDULE_EXACT_ALARM` by default, so
-delivery uses inexact alarms. Android may then deliver an alarm up to 75% of its lead
-time late, capped at one hour, and on the emulator usually did so at the end of that
-window: a reminder scheduled days ahead can be up to an hour late
-(docs/implementation-progress.md, Phase 3 known limitations). Opt-in
-`SCHEDULE_EXACT_ALARM` would make expo-notifications use exact alarms; it awaits an owner
-decision. `expo-notifications` re-arms pending notifications after a
-reboot (`RECEIVE_BOOT_COMPLETED`). A force-stop cancels an app's alarms until it is next
-opened (Android policy); the next reconcile restores them.
+`daily-review`, created before the first prompt (Android 13+ needs one to ask).
+
+**Precise timing (Android 12+, opt-in).** The app declares `SCHEDULE_EXACT_ALARM` (in
+`app.json`, never `USE_EXACT_ALARM`, which is reserved for alarm-clock and calendar
+apps). Android 14+ denies it by default; the user grants it in the system's "Alarms &
+reminders" page. expo-notifications 58.1.9 decides per notification, when scheduling it:
+`setExactAndAllowWhileIdle` when `canScheduleExactAlarms()` is true, otherwise an
+inexact `setAndAllowWhileIdle`, which Android may deliver up to 75% of the lead time
+late, capped at one hour. The choice is never revisited, so the app records the
+precision in each notification's data and fingerprint, and a change of access
+reschedules everything even though identifiers, times and text are unchanged.
+
+- There is no app-level toggle: Expo follows the OS permission, so Settings →
+  Notifications ("Precise reminder timing") shows the actual OS state. When it is off it
+  explains the benefit and "Allow precise timing" opens the app's "Alarms & reminders"
+  page (`requestExactAlarmPermissionsAsync`); there is no prompt at launch and nothing
+  re-prompts after a refusal. When it is on, "Open app info" leads to where it can be
+  turned off. Approximate delivery remains the fallback; the setting is per device.
+- The state is read at every reconcile, which runs after every sync and therefore on
+  each return to the foreground (including from the system settings page).
+- Granting access sends no broadcast Expo acts on, and revoking it stops the app and
+  cancels its exact alarms; both are applied the next time the app runs (`rearm`
+  above). Until the app is reopened after a revocation, nothing that was scheduled as
+  exact fires (task reminders, snoozes and the daily notifications alike).
+- `expo-notifications` re-arms its stored notifications after a reboot
+  (`RECEIVE_BOOT_COMPLETED`), with the precision the access allows at that moment. A
+  reminder that came due while the phone was off is dropped, not delivered late (Expo
+  removes a one-time trigger in the past); the occurrence itself still shows in Today.
 
 **Sign-out and account switches.** Sign-out (and an expired session) disposes the active
 reconciler, waits for a run in flight, then cancels this app's pending notifications and

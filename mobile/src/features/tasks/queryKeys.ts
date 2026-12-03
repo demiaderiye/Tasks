@@ -29,6 +29,8 @@ export const queryKeys = {
   profile: () => ['profile'] as const,
   // Device state, refreshed by every reminder reconcile (app start, foreground, sync).
   notificationPermission: () => ['device', 'notification-permission'] as const,
+  alarmPrecision: () => ['device', 'alarm-precision'] as const,
+  reminderCoverage: () => ['device', 'reminder-coverage'] as const,
   streaks: () => [SERVER_COMPUTED_QUERY_KEY, 'streaks'] as const,
   // The local date in the key refetches the rate when the day (or week) changes.
   weeklyCompletion: (today: IsoDate) =>
