@@ -5,7 +5,7 @@ import { apiRequest } from '@/api/client';
 import type { Completion, Paginated, Task, Uuid } from '@/api/types';
 import {
   refreshReminders,
-  requestReminderPermission,
+  requestPermissionIfUndetermined,
 } from '@/features/reminders/reminderScheduler';
 import { useTimeZone } from '@/features/settings/hooks';
 import { syncNow } from '@/features/sync/syncStore';
@@ -89,6 +89,13 @@ export function useToggleOccurrence() {
       : complete.mutate(entry.occurrence.id);
 }
 
+/** The task is already saved: a failing permission prompt must not report a failed save. */
+async function askForNotificationsOnFirstReminder(): Promise<void> {
+  await requestPermissionIfUndetermined().catch((error: unknown) => {
+    console.warn('Could not ask for notification permission', error);
+  });
+}
+
 /**
  * Local-first task actions: each writes SQLite + the outbox, refreshes local views
  * immediately, then asks the sync coordinator to push when possible.
@@ -112,15 +119,16 @@ export function useTaskActions() {
     create: useMutation(
       localMutation(async (draft: TaskDraft) => {
         const taskId = await commands.createTask(db, draft, timeZone);
-        // Ask for permission when it is first needed, not at app start.
-        if (draft.reminder_time) await requestReminderPermission();
+        // Ask for permission when it is first needed, not at app start. Saving never waits
+        // on it: the rules are saved (and synced) whatever the answer.
+        if (draft.reminders.length > 0) await askForNotificationsOnFirstReminder();
         return taskId;
       }),
     ),
     update: useMutation(
       localMutation(async ({ task, changes }: { task: Task; changes: commands.TaskChanges }) => {
         await commands.updateTask(db, task, changes);
-        if (changes.reminder_time) await requestReminderPermission();
+        if (changes.reminders?.length) await askForNotificationsOnFirstReminder();
       }),
     ),
     complete: useMutation(

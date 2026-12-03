@@ -288,28 +288,103 @@ each has its own spoken description. The headline percentage is the server's.
   that run's outcome (no notice, no further database reads), and the new one syncs on
   mount.
 
-## 4a. Task reminders
+## 4a. Notifications and task reminders
 
-- Settings live on the task (`reminder_time`, `reminder_repeat_interval_minutes`), so
-  they sync like any other task field (`task.create` / `task.update`, change feed).
-- Delivery is **local notifications** (`expo-notifications`), scheduled on the device.
-  They fire offline and need no push infrastructure.
-- The first reminder fires at the reminder time on each occurrence's date, in the task's
-  timezone (the same zone that anchors `due_at`). With an interval, follow-ups fire every
-  N minutes until the occurrence is completed, its day ends, or `MAX_REMINDER_REPEATS`
-  (12) follow-ups have fired. Bounds live in `apps/tasks/config.py`, mirrored by
-  `mobile/src/constants/tasks.ts`.
-- `reminderScheduler.reconcileReminders` replaces the app's pending reminders with a
-  fresh plan after every local task write, every sync, settings changes and app
-  foregrounding. A completed occurrence (even offline) is simply absent from the next
-  plan, which cancels its follow-ups. The plan keeps the soonest 60 notifications from
-  the next 7 days, under iOS's 64-pending limit.
-- Notification permission is requested when the user first saves a task with a
-  reminder, or turns notifications on in Settings. `UserSettings.notifications_enabled`
-  is the master switch. Sign-out cancels pending reminders so task titles don't appear
-  on the lock screen.
-- Android delivers with `bestEffort` timing (no exact-alarm permission), so a reminder
-  can arrive a few minutes late under Doze.
+Phase 3 (2026-12-03). Everything is **local notifications** (`expo-notifications`)
+scheduled on the device: they fire offline and need no push service. There is no
+server-side scheduler, push token or notification table.
+
+**Reminder rules are account data; delivery is device state.**
+
+- A task has up to `MAX_REMINDERS_PER_TASK` (5) `TaskReminder` rules, each with a stable
+  UUID and exactly one anchor: `minutes_before` the due time (0 = at the due time, up to
+  `REMINDER_MAX_MINUTES_BEFORE`, 7 days; the presets 0/5/15/30/60/120/1440 are only
+  shortcuts) or a `time_of_day` on the occurrence's date (the only kind an untimed task
+  can have). Undated one-time tasks can't have reminders: there is no date to anchor to.
+- Rules travel nested in the task (`reminders`), so they sync through the existing
+  `task.create` / `task.update` operations and the change feed. The set is replaced as a
+  whole; the server validates anchors, duplicates and the count, and owns the ids it is
+  sent (a foreign rule id is a conflict, like a foreign task id).
+- Delivery preferences live on each device (`notificationPreferences.ts`, secure store):
+  task reminders on/off, daily planning (default 08:00) and daily review (20:00), both
+  opt-in. Turning reminders off on one phone must not silence another, so they are not
+  account settings (the old `UserSettings.notifications_enabled` / `daily_reminder_time`
+  were removed).
+- OS notification identifiers never leave the device.
+
+**One reconciler** (`reminderScheduler.ts`) turns synced data into pending notifications:
+
+1. Read permission, preferences, the signed-in account (cached profile) and the open
+   occurrences of active tasks with rules from SQLite (`getReminderCandidates`). It
+   reads the synced occurrence window: it never expands recurrence itself and never
+   stores occurrences.
+2. `reminderPlan.planNotificationChanges` (pure) works out the desired set and diffs it
+   against what is pending. Identity is `task-reminder:<occurrence key>:<rule id>`
+   (`task-snooze:<occurrence key>`, `daily-planning`, `daily-review`), and each carries
+   a fingerprint of its time and text, so an unchanged reminder is left alone and a
+   changed one replaces itself. No blanket cancel-and-recreate.
+3. Cancel the obsolete, schedule the new, and dismiss delivered reminders whose
+   occurrence was completed or archived meanwhile. Only this app's identifiers are ever
+   touched.
+
+- **Fire times.** A time of day is wall time on the occurrence's date in the task's zone.
+  An offset counts whole days as calendar days ("1 day before" a 09:00 task is 09:00 the
+  day before, even across DST) and the rest as elapsed minutes. DST gaps resolve like
+  the server (`zonedDateTimeToInstant`). Passed reminders are skipped.
+- **Limits.** At most `MAX_PENDING_NOTIFICATIONS` (60, under iOS's 64) pending, within
+  `SCHEDULING_HORIZON_DAYS` (14); the soonest win and later ones are scheduled by later
+  reconciles. Planning visits reminders in order of a cheap lower bound on their fire
+  time and stops once nothing later can make the cut, so its cost follows the budget,
+  not the number of tasks and days (150 tasks × 30 synced days: ~90 ms in Node; it was
+  3.4 s before this and the Intl formatter cache in `lib/dates.ts`).
+- **When it runs.** After every local task write (`useTaskActions`, so offline too),
+  after every sync attempt (which covers app start, foreground and reconnect, and so
+  permission or time zone changes made outside the app), when notification settings
+  change, and on mount. Runs go through the shared `createSerialRunner` (one at a time,
+  requests during a run coalesce into one follow-up) and are disposed with the provider,
+  so a run never touches a database `SQLiteProvider` has closed (§4, coordinator
+  lifetime). No polling, no background task.
+- **Offline.** Completing, reopening, archiving or editing offline changes SQLite and the
+  outbox first, then reconciles, so reminders follow local state with no network.
+- **Kept while pending.** Snoozes, and reminders whose time has passed but that Android
+  has not delivered yet (inexact alarms), are kept while their occurrence is open.
+
+**Responses** (`notificationResponses.ts`, wired in `useReminderScheduler`): the payload is
+validated (it is untrusted input) and must belong to the signed-in account; otherwise the
+notification is dismissed and Today opens. A tap opens the task (Today when it no longer
+exists here). **Complete** runs the app's normal completion command (SQLite + outbox +
+sync; only if the occurrence is still open, so repeats are harmless). **Snooze** schedules
+`task-snooze:<key>` 10 minutes out on this device only, replacing any earlier snooze.
+Both actions open the app: a killed app's JS can't run otherwise, and it avoids a second
+SQLite connection from a headless task. Daily notifications open Today.
+
+**Content.** Title = task title; body = due moment ("Due today at 14:00"). Never the
+description, which can be private and shows on the lock screen. Data holds only ids,
+the account id and the fire time: no tokens or personal data.
+
+**Permission.** Never requested at launch. Asked once, when the user first saves a task
+with reminders or turns a notification on in Settings, and only while undetermined; a
+refusal is respected (no re-prompting). States: granted / undetermined / denied /
+blocked (Android won't show the prompt again): Settings shows the state and offers the
+prompt or the system settings. A revocation is noticed at the next reconcile
+(foreground), which cancels everything pending; reminders stay saved on the task.
+
+**Channels (Android).** `task-reminders` (high importance), `daily-planning`,
+`daily-review`, created before the first prompt (Android 13+ needs one to ask). No
+exact-alarm permission: Android 14 denies `SCHEDULE_EXACT_ALARM` by default, so
+delivery uses inexact alarms. Android may then deliver an alarm up to 75% of its lead
+time late, capped at one hour, and on the emulator usually did so at the end of that
+window: a reminder scheduled days ahead can be up to an hour late
+(docs/implementation-progress.md, Phase 3 known limitations). Opt-in
+`SCHEDULE_EXACT_ALARM` would make expo-notifications use exact alarms; it awaits an owner
+decision. `expo-notifications` re-arms pending notifications after a
+reboot (`RECEIVE_BOOT_COMPLETED`). A force-stop cancels an app's alarms until it is next
+opened (Android policy); the next reconcile restores them.
+
+**Sign-out and account switches.** Sign-out (and an expired session) disposes the active
+reconciler, waits for a run in flight, then cancels this app's pending notifications and
+dismisses delivered ones, before local data is cleared. Every task notification carries
+its account id, so a stale one never opens or completes another account's task.
 
 ## 5. Testing and quality
 

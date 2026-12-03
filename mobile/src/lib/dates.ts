@@ -1,13 +1,41 @@
 import type { IsoDate } from '@/api/types';
 
+/**
+ * One formatter per options and zone. Constructing an Intl.DateTimeFormat costs far more
+ * than formatting with one (notably on Hermes), and reminder planning converts thousands
+ * of zoned times per run.
+ */
+function cachedFormatter(
+  cache: Map<string, Intl.DateTimeFormat>,
+  options: Intl.DateTimeFormatOptions,
+  timeZone: string,
+): Intl.DateTimeFormat {
+  let formatter = cache.get(timeZone);
+  if (formatter === undefined) {
+    formatter = new Intl.DateTimeFormat('en-US', { ...options, timeZone });
+    cache.set(timeZone, formatter);
+  }
+  return formatter;
+}
+
+const DATE_PARTS: Intl.DateTimeFormatOptions = {
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+};
+const DATE_TIME_PARTS: Intl.DateTimeFormatOptions = {
+  ...DATE_PARTS,
+  hourCycle: 'h23',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+};
+const dateFormatters = new Map<string, Intl.DateTimeFormat>();
+const dateTimeFormatters = new Map<string, Intl.DateTimeFormat>();
+
 /** Calendar date (YYYY-MM-DD) of `now` in an IANA time zone. */
 export function todayInTimeZone(timeZone: string, now: Date = new Date()): IsoDate {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(now);
+  const parts = cachedFormatter(dateFormatters, DATE_PARTS, timeZone).formatToParts(now);
   const part = (type: Intl.DateTimeFormatPartTypes) =>
     parts.find((candidate) => candidate.type === type)?.value ?? '';
   return `${part('year')}-${part('month')}-${part('day')}`;
@@ -67,16 +95,9 @@ export function timeStringToDate(time: string): Date {
 
 /** Offset of `timeZone` from UTC at `instant`, in milliseconds (e.g. -6h for CST). */
 function timeZoneOffsetMs(instant: number, timeZone: string): number {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone,
-    hourCycle: 'h23',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  }).formatToParts(new Date(instant));
+  const parts = cachedFormatter(dateTimeFormatters, DATE_TIME_PARTS, timeZone).formatToParts(
+    new Date(instant),
+  );
   const part = (type: Intl.DateTimeFormatPartTypes) =>
     Number(parts.find((candidate) => candidate.type === type)?.value ?? 0);
   const wallClockAsUtc = Date.UTC(

@@ -12,13 +12,27 @@ interface BottomSheetProps {
   title: string;
   onClose: () => void;
   children: ReactNode;
+  /**
+   * The main button. By default "Done", closing the sheet (for sheets whose edits apply
+   * as they are made). A sheet that confirms an edit passes its own label and action;
+   * back and the backdrop still just close it.
+   */
+  doneLabel?: string;
+  onDone?: () => void;
 }
 
 /**
  * A panel sliding up over the screen. Android's back button, the dimmed backdrop and Done
  * all close it; the caller keeps the state it edits, so nothing is lost on close.
  */
-export function BottomSheet({ visible, title, onClose, children }: BottomSheetProps) {
+export function BottomSheet({
+  visible,
+  title,
+  onClose,
+  children,
+  doneLabel = 'Done',
+  onDone,
+}: BottomSheetProps) {
   const styles = useStyles();
   const insets = useSafeAreaInsets();
   return (
@@ -50,7 +64,7 @@ export function BottomSheet({ visible, title, onClose, children }: BottomSheetPr
           <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
             {children}
           </ScrollView>
-          <Button label="Done" onPress={onClose} />
+          <Button label={doneLabel} onPress={onDone ?? onClose} />
         </View>
       </View>
     </Modal>

@@ -8,7 +8,8 @@ const TODAY = '2026-11-12';
 const UPCOMING = { start: '2026-11-13', end: '2026-11-19', ...DEFAULT_UPCOMING_FILTERS };
 
 function clientWith(keys: readonly (readonly unknown[])[]) {
-  const client = new QueryClient();
+  // No garbage-collection timers, which would outlive the test and keep its worker alive.
+  const client = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity } } });
   for (const key of keys) client.setQueryData(key, 'cached');
   return client;
 }

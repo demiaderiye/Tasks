@@ -8,6 +8,8 @@
   database (docs/standalone-split.md).
 - Retiring the legacy occurrence table (tasks 0009): an existing database keeps every
   task, schedule version, completion, streak record and sync record.
+- Reminder rules (tasks 0010): a task's single reminder_time becomes one time-of-day rule
+  and reverses; notification settings leave the server (accounts 0002).
 
 Assertions about a schema that later migrations removed use the historical models of
 that migration state, never the current ones.
@@ -27,6 +29,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 CREATED = datetime(2026, 11, 1, 9, tzinfo=UTC)
 BEFORE_LEGACY_REMOVAL = "0008_retire_rpg_tables"
+LEGACY_REMOVAL = "0009_retire_legacy_occurrences"
 backfill_module = importlib.import_module("apps.tasks.migrations.0004_backfill_schedules")
 
 
@@ -339,7 +342,7 @@ def test_retiring_legacy_occurrences_keeps_all_task_data(legacy_data):
     assert linked.count() == 4  # the link 0009 drops is really in use here
     before = snapshot(apps)
 
-    after = snapshot(migrate_to(latest()))
+    after = snapshot(migrate_to(with_tasks_at(LEGACY_REMOVAL)))
 
     assert after == before
     assert {name: len(rows) for name, rows in after.items()} == {
@@ -353,3 +356,83 @@ def test_retiring_legacy_occurrences_keeps_all_task_data(legacy_data):
     }
     assert not table_exists("tasks_legacytaskoccurrence")
     assert not column_exists("tasks_taskcompletion", "legacy_occurrence_id")
+
+
+# --- Reminder rules (tasks 0010) and device-local notification settings (accounts 0002) --
+
+REMINDER_RULES = "0010_task_reminder_rules"
+
+
+@pytest.fixture
+def tasks_before_reminder_rules():
+    """Historical apps at tasks 0009 (single reminder_time per task); restores the schema."""
+    apps = migrate_to(with_tasks_at(LEGACY_REMOVAL))
+    try:
+        yield apps
+    finally:
+        migrate_to(latest())
+
+
+def test_fresh_database_stores_reminder_rules_not_task_columns():
+    assert table_exists("tasks_taskreminder")
+    assert not column_exists("tasks_task", "reminder_time")
+    assert not column_exists("tasks_task", "reminder_repeat_interval_minutes")
+    assert not column_exists("accounts_usersettings", "notifications_enabled")
+    assert not column_exists("accounts_usersettings", "daily_reminder_time")
+
+
+def test_reminder_time_becomes_one_time_of_day_rule(tasks_before_reminder_rules):
+    apps = tasks_before_reminder_rules
+    user = apps.get_model("accounts", "User").objects.create(email="rules@example.com")
+    task_model = apps.get_model("tasks", "Task")
+    reminded = task_model.objects.create(
+        user=user, title="Call", reminder_time=time(9, 30), reminder_repeat_interval_minutes=15
+    )
+    plain = task_model.objects.create(user=user, title="Read")
+    task_model.objects.filter(pk__in=[reminded.pk, plain.pk]).update(updated_at=CREATED)
+
+    apps = migrate_to(with_tasks_at(REMINDER_RULES))
+
+    rules = apps.get_model("tasks", "TaskReminder").objects.all()
+    assert [(r.task_id, r.minutes_before, r.time_of_day) for r in rules] == [
+        (reminded.pk, None, time(9, 30))
+    ]
+    migrated = apps.get_model("tasks", "Task").objects.get(pk=reminded.pk)
+    untouched = apps.get_model("tasks", "Task").objects.get(pk=plain.pk)
+    # Devices only re-receive the task whose reminder changed shape.
+    assert migrated.updated_at > CREATED
+    assert untouched.updated_at == CREATED
+    assert (migrated.title, untouched.title) == ("Call", "Read")
+
+
+def test_reminder_rules_reverse_to_the_earliest_time_of_day(tasks_before_reminder_rules):
+    apps = migrate_to(with_tasks_at(REMINDER_RULES))
+    user = apps.get_model("accounts", "User").objects.create(email="back@example.com")
+    task = apps.get_model("tasks", "Task").objects.create(user=user, title="Gym")
+    rule_model = apps.get_model("tasks", "TaskReminder")
+    rule_model.objects.create(task=task, time_of_day=time(18))
+    rule_model.objects.create(task=task, time_of_day=time(7))
+    rule_model.objects.create(task=task, minutes_before=15)
+
+    apps = migrate_to(with_tasks_at(LEGACY_REMOVAL))
+
+    restored = apps.get_model("tasks", "Task").objects.get(pk=task.pk)
+    assert restored.reminder_time == time(7)
+    assert restored.reminder_repeat_interval_minutes is None
+
+
+def test_device_local_settings_migration_keeps_the_timezone():
+    accounts_before = [n for n in latest() if n[0] != "accounts"] + [("accounts", "0001_initial")]
+    try:
+        apps = migrate_to(accounts_before)
+        user = apps.get_model("accounts", "User").objects.create(email="tz@example.com")
+        apps.get_model("accounts", "UserSettings").objects.create(
+            user=user, timezone="Europe/Berlin", notifications_enabled=False
+        )
+
+        apps = migrate_to(latest())
+
+        settings = apps.get_model("accounts", "UserSettings").objects.get(user_id=user.pk)
+        assert settings.timezone == "Europe/Berlin"
+    finally:
+        migrate_to(latest())

@@ -45,16 +45,18 @@ def _constants() -> tuple[_Constant, ...]:
             "MAX_RECURRENCE_INTERVAL", task_config.MAX_RECURRENCE_INTERVAL, "apps/tasks/config.py"
         ),
         _Constant(
-            "REMINDER_REPEAT_INTERVAL_MIN_MINUTES",
-            task_config.REMINDER_REPEAT_INTERVAL_MIN_MINUTES,
+            "REMINDER_PRESET_MINUTES_BEFORE",
+            task_config.REMINDER_PRESET_MINUTES_BEFORE,
             "apps/tasks/config.py",
         ),
         _Constant(
-            "REMINDER_REPEAT_INTERVAL_MAX_MINUTES",
-            task_config.REMINDER_REPEAT_INTERVAL_MAX_MINUTES,
+            "REMINDER_MAX_MINUTES_BEFORE",
+            task_config.REMINDER_MAX_MINUTES_BEFORE,
             "apps/tasks/config.py",
         ),
-        _Constant("MAX_REMINDER_REPEATS", task_config.MAX_REMINDER_REPEATS, "apps/tasks/config.py"),
+        _Constant(
+            "MAX_REMINDERS_PER_TASK", task_config.MAX_REMINDERS_PER_TASK, "apps/tasks/config.py"
+        ),
         _Constant(
             "OCCURRENCE_WINDOW_DAYS", task_config.OCCURRENCE_WINDOW_DAYS, "apps/tasks/config.py"
         ),

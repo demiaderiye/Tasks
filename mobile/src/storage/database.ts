@@ -87,13 +87,51 @@ const MIGRATIONS: readonly string[] = [
      AND EXISTS (SELECT 1 FROM occurrences o WHERE o.id = outbox.entity_id);
   UPDATE occurrences SET id = task_id || ':' || COALESCE(scheduled_for, 'undated:1');
   `,
+  // 4: reminder rules (backend tasks 0010). A task's rules are stored as JSON, like its
+  // recurrence, in the API shape. A former reminder_time becomes one time-of-day rule, in
+  // cached tasks and in queued task operations (so an offline reminder edit still syncs);
+  // the repeat interval is retired. The server converts its copy the same way and sends
+  // the task again, replacing this temporary rule ID.
+  `
+  ALTER TABLE tasks ADD COLUMN reminders TEXT NOT NULL DEFAULT '[]';
+  UPDATE tasks
+     SET reminders = json_array(json_object(
+           'id', lower(hex(randomblob(16))), 'minutes_before', NULL, 'time_of_day', reminder_time))
+   WHERE reminder_time IS NOT NULL;
+  ALTER TABLE tasks DROP COLUMN reminder_time;
+  ALTER TABLE tasks DROP COLUMN reminder_repeat_interval_minutes;
+  UPDATE outbox
+     SET payload = json_remove(
+           json_set(payload, '$.reminders', CASE
+             WHEN json_extract(payload, '$.reminder_time') IS NULL THEN json('[]')
+             ELSE json_array(json_object('id', lower(hex(randomblob(16))), 'minutes_before', NULL,
+                                         'time_of_day', json_extract(payload, '$.reminder_time')))
+           END),
+           '$.reminder_time', '$.reminder_repeat_interval_minutes')
+   WHERE type = 'task.create';
+  UPDATE outbox
+     SET payload = json_set(payload, '$.changes.reminders', CASE
+           WHEN json_extract(payload, '$.changes.reminder_time') IS NULL THEN json('[]')
+           ELSE json_array(json_object('id', lower(hex(randomblob(16))), 'minutes_before', NULL,
+                                       'time_of_day', json_extract(payload, '$.changes.reminder_time')))
+         END)
+   WHERE type = 'task.update' AND json_type(payload, '$.changes.reminder_time') IS NOT NULL;
+  UPDATE outbox
+     SET payload = json_remove(payload, '$.changes.reminder_time',
+                               '$.changes.reminder_repeat_interval_minutes')
+   WHERE type = 'task.update';
+  `,
 ];
 
-export async function migrateDatabase(db: SQLiteDatabase): Promise<void> {
+/** `targetVersion` is for tests that build an older database and then upgrade it. */
+export async function migrateDatabase(
+  db: SQLiteDatabase,
+  targetVersion: number = MIGRATIONS.length,
+): Promise<void> {
   await db.execAsync('PRAGMA journal_mode = WAL;');
   const row = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
   const currentVersion = row?.user_version ?? 0;
-  for (let version = currentVersion; version < MIGRATIONS.length; version += 1) {
+  for (let version = currentVersion; version < targetVersion; version += 1) {
     await db.withExclusiveTransactionAsync(async (txn) => {
       await txn.execAsync(MIGRATIONS[version] ?? '');
       await txn.execAsync(`PRAGMA user_version = ${version + 1}`);

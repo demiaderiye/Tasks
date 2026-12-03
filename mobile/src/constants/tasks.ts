@@ -5,20 +5,16 @@ import type { Frequency, Priority } from '@/api/types';
 // picker options below are presentation and live only here.
 export {
   MAX_RECURRENCE_INTERVAL,
-  MAX_REMINDER_REPEATS,
+  MAX_REMINDERS_PER_TASK,
   OCCURRENCE_WINDOW_DAYS,
-  REMINDER_REPEAT_INTERVAL_MAX_MINUTES,
-  REMINDER_REPEAT_INTERVAL_MIN_MINUTES,
+  REMINDER_MAX_MINUTES_BEFORE,
+  REMINDER_PRESET_MINUTES_BEFORE,
   TASK_DIFFICULTY_DEFAULT,
   TASK_DIFFICULTY_MAX,
   TASK_DIFFICULTY_MIN,
   TASK_TITLE_MAX_LENGTH,
   UPCOMING_DEFAULT_DAYS,
 } from '@/api/generatedDefinitions';
-
-/** Repeat intervals offered in the task form (all within the backend's 5–240 bounds). */
-export const REMINDER_REPEAT_OPTIONS = [5, 10, 15, 30, 60, 120] as const;
-export const DEFAULT_REMINDER_REPEAT_MINUTES = 15;
 
 export const PRIORITY_LABELS: Record<Priority, string> = {
   1: 'Low',

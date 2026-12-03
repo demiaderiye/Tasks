@@ -166,6 +166,51 @@ device (in SecureStore, which sign-out does not clear, unlike SQLite); a dev bui
 "configured linking in multiple places" after an activity restart (expo-router remount,
 development only); at 2.0× font the tab labels are truncated.
 
+## Phase 3: Notifications and task reminders (2026-12-03, branch `feat/notifications-and-reminders`)
+
+PR #5 (Phase 2.1) was squash-merged as `8b96901` first; CI passed on `main`. Design:
+docs/architecture.md §4a. Owner decisions (2026-12-03): reminder rules replace the old
+single `reminder_time` (migrated) and the repeat-every-N-minutes feature is dropped;
+notification preferences move from the account to each device.
+
+| # | Increment | Status | Verification |
+|---|---|---|---|
+| 1 | Audit of the existing reminder code (single time + repeat, account-level switch, cancel-all reconcile) | Done | — |
+| 2 | `TaskReminder` rules (offset before the due time or time of day; ≤5; constraints), nested in the task API and sync, replaced as a set; tasks 0010 migrates `reminder_time` to a rule and drops the repeat fields; accounts 0002 drops the account notification settings; limits generated into the app | Done | `test_reminders.py` (43), `test_migrations.py` (forward, reverse, fresh), `test_accounts.py` |
+| 3 | SQLite v4 (rules as JSON; queued task operations rewritten); form section with presets, custom offsets, time of day for untimed tasks, edit/remove, duplicate and anchor validation, delivery notice | Done | `database.test.ts`, `taskDraft.test.ts`, `reminderRules.test.ts`, `RemindersField.test.tsx` |
+| 4 | One reconciler: pure plan diffed by stable identity and fingerprint (no cancel-all), 14-day horizon, 60 pending, kept snoozes and late deliveries, dismissal of closed reminders; shared `createSerialRunner` with the sync coordinator; disposal on unmount | Done | `reminderPlan.test.ts` (incl. a randomized check against evaluating every reminder across zones and DST), `reminderScheduler.test.ts` (real SQL and commands), `serialRunner.test.ts` |
+| 5 | Permission (asked once, on first use; denied vs blocked), channels, Complete and Snooze actions, tap routing with account checks, sign-out clearing | Done | `notificationResponses.test.ts`, `reminderScheduler.test.ts`, emulator |
+| 6 | Settings → Notifications: permission state, task reminders on this device, daily planning and review (opt-in, device-local), system settings, test notification | Done | `NotificationSettings.test.tsx`, `notificationPreferences.test.ts`, emulator |
+| 7 | Performance: planning stops once nothing later can make the 60; Intl formatters cached per zone | Done | 150 tasks × 30 synced days: 3.4 s → ~90 ms per reconcile (Node); 500 tasks ~250 ms |
+| 8 | Docs: architecture §4a, API, data model, manual testing, CLAUDE.md | Done | — |
+
+Found on the emulator and fixed: on Android 13+ expo-notifications reports a permission
+never asked for as `denied` (the same as one refusal), so the app would never have shown
+the prompt. It now remembers whether it asked (`notifications.permissionRequested`);
+tests model the Android behavior and fail on the old mapping. Also fixed: a pre-existing
+query client timer in `queryKeys.test.ts` kept a Jest worker alive.
+
+Results (2026-12-03): backend **355 tests pass** (320 before), ruff/format/mypy strict
+clean, OpenAPI valid, no missing migrations, client definitions current. Mobile **283
+tests in 34 suites pass** (176 in 26 before), tsc, ESLint (0 warnings) and Prettier
+clean. The local database was backed up before migrating (Documents/task-app-backups).
+
+Android emulator (Android 16): permission on first save, background / killed /
+foreground delivery, tap routing, Snooze, offline Complete synced as `offline_sync`,
+reboot re-arming, force-stop, revocation and blocked states, per-device toggle, daily
+planning, test notification, sign-out clearing and re-planning on sign-in. Details and
+untested items: docs/manual-testing.md ("Notifications and task reminders").
+
+Known limitations:
+- **Delivery timing.** Without the exact-alarm permission, Android delays an alarm up
+  to 75% of its lead time, capped at one hour, and the emulator usually delivered at the
+  end of that window. Reminders scheduled days ahead can arrive up to an hour late. The
+  fix is opt-in `SCHEDULE_EXACT_ALARM` (expo-notifications already uses exact alarms when
+  it is granted); not added without an owner decision.
+- A snooze is device-local and keeps the original body ("Due today at 12:40").
+- Daily notifications are generic (a repeating notification can't carry a daily count).
+- After a force-stop, alarms return only when the app is next opened (Android policy).
+
 ## RPG history (before 2026-12-02)
 
 Phases 2–3 of the original project (characters, XP and levels, attributes, skills, gold
@@ -217,6 +262,8 @@ grants 4 (all linked), XP/gold 150/70, skill XP 75 — identical before and afte
 completion ids, timestamps and reopen states byte-identical.
 
 ## Task reminders (2026-11-12)
+
+Superseded by Phase 3 (2026-12-03): rules replaced the single time and the repeat.
 
 Per-task reminder time, plus an optional "remind again if not completed" every 5–240 min.
 Repeats stop when the task is completed, the day ends, or after 12 follow-ups. Settings
@@ -312,7 +359,12 @@ stale "busy" description after loading ended.
   "Something went wrong" sync notice (2026-11-13). The server log showed only 401s and
   successful retries; it did not recur and the cause is not identified. An activity
   restart produces the same notice (fixed 2026-12-03, Phase 2.1 increment 7); whether
-  that was the cause then is not confirmed.
+  that was the cause then is not confirmed. Seen again on 2026-12-03 when the app was reopened
+  after a force-stop about 35 minutes after sign-in (access tokens last 15 minutes); the
+  next sync succeeded.
+- Phase 3 reminders were checked on the emulator only: not on a physical phone (Doze,
+  OEM battery savers), with a screen lock, with TalkBack, across a device time zone or DST
+  change, or on iOS.
 
 ## Next steps
 
@@ -320,5 +372,6 @@ stale "busy" description after loading ended.
    docs/manual-testing.md (TalkBack swipe-through first).
 2. Choose the real application ID before any store release (docs/standalone-split.md §3).
 3. A dark splash screen (`expo-splash-screen` `dark` settings, needs a native rebuild).
-4. Next feature phase, from the deferred list: reminders and notifications polish or
-   subtasks, one at a time.
+4. Decide on precise reminder timing (opt-in `SCHEDULE_EXACT_ALARM`, Phase 3 known
+   limitations), then check reminders on a physical phone under Doze.
+5. Next feature phase, from the deferred list (e.g. subtasks), one at a time.

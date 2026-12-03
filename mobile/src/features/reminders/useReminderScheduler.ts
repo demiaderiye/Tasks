@@ -1,54 +1,78 @@
+import { useQueryClient } from '@tanstack/react-query';
 import * as Notifications from 'expo-notifications';
 import { router } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
-import { useEffect } from 'react';
-import { AppState } from 'react-native';
+import { useEffect, useRef } from 'react';
 
-import { useProfile } from '@/features/settings/hooks';
+import { useTaskActions } from '@/features/tasks/hooks';
+import { queryKeys } from '@/features/tasks/queryKeys';
 
-import { reconcileReminders, setReminderRefresher } from './reminderScheduler';
+import { handleNotificationResponse } from './notificationResponses';
+import {
+  createReminderReconciler,
+  releaseActiveReconciler,
+  setActiveReconciler,
+} from './reminderScheduler';
 
-// A cold start delivers the tapping response through getLastNotificationResponse and may
-// also replay it through the listener; open the task only once per response.
+// A cold start delivers the response through getLastNotificationResponse, and a remount
+// (activity restart) would read it again; act on each response once per app process.
 let lastHandledResponse: string | null = null;
 
 /**
- * Keeps local reminder notifications in step with SQLite while signed in, and opens the
- * task when a reminder is tapped. Uses the cached profile, so it also works offline.
+ * While signed in: keeps the device's notifications in step with SQLite and handles taps
+ * on notifications and their actions. Mounted once, next to the sync coordinator; it adds
+ * no app-state listener of its own because every sync attempt (app start, foreground,
+ * reconnect) ends with a reconcile.
  */
 export function useReminderScheduler(): void {
   const db = useSQLiteContext();
-  const settings = useProfile().data?.settings;
-  const notificationsEnabled = settings?.notifications_enabled;
-  const timeZone = settings?.timezone;
+  const queryClient = useQueryClient();
+  const { complete } = useTaskActions();
+  // The response listener lives as long as the database; it reads the current mutation.
+  const completeRef = useRef(complete.mutateAsync);
+  useEffect(() => {
+    completeRef.current = complete.mutateAsync;
+  });
 
   useEffect(() => {
-    // Until the profile is known we cannot tell whether reminders are wanted.
-    if (notificationsEnabled === undefined || timeZone === undefined) return;
-    const context = { db, notificationsEnabled, timeZone };
-    const refresh = () => reconcileReminders(context);
-    setReminderRefresher(refresh);
-    void refresh();
-    const subscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') void refresh();
-    });
+    const reconciler = createReminderReconciler(db, (permission) =>
+      queryClient.setQueryData(queryKeys.notificationPermission(), permission),
+    );
+    setActiveReconciler(reconciler);
+    void reconciler.run();
     return () => {
-      subscription.remove();
-      setReminderRefresher(null);
+      reconciler.dispose();
+      releaseActiveReconciler(reconciler);
     };
-  }, [db, notificationsEnabled, timeZone]);
+  }, [db, queryClient]);
 
   useEffect(() => {
-    const open = (response: Notifications.NotificationResponse) => {
-      const key = `${response.notification.request.identifier}@${response.notification.date}`;
+    let mounted = true;
+    const respond = (response: Notifications.NotificationResponse) => {
+      const key = [
+        response.notification.request.identifier,
+        response.notification.date,
+        response.actionIdentifier,
+      ].join('@');
       if (key === lastHandledResponse) return;
       lastHandledResponse = key;
-      const taskId = response.notification.request.content.data?.taskId;
-      if (typeof taskId === 'string') router.push(`/tasks/${taskId}`);
+      void handleNotificationResponse(response, {
+        db,
+        complete: async (occurrenceKey) => {
+          await completeRef.current(occurrenceKey);
+        },
+        openTask: (taskId) => mounted && router.push(`/tasks/${taskId}`),
+        openToday: () => mounted && router.navigate('/'),
+      }).catch((error: unknown) => {
+        console.warn('Could not handle a notification response', error);
+      });
     };
     const initial = Notifications.getLastNotificationResponse();
-    if (initial) open(initial);
-    const subscription = Notifications.addNotificationResponseReceivedListener(open);
-    return () => subscription.remove();
-  }, []);
+    if (initial) respond(initial);
+    const subscription = Notifications.addNotificationResponseReceivedListener(respond);
+    return () => {
+      mounted = false;
+      subscription.remove();
+    };
+  }, [db]);
 }

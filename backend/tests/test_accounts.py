@@ -138,7 +138,8 @@ class TestProfile:
         user.settings.refresh_from_db()
         assert user.display_name == "Hero"
         assert user.settings.timezone == "Europe/Berlin"
-        assert user.settings.notifications_enabled is True
+        # Notification preferences are per device, not account settings.
+        assert set(response.json()["settings"]) == {"timezone"}
 
     def test_email_is_read_only(self, auth_client, user):
         original = user.email

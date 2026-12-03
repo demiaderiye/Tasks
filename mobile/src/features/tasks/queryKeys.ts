@@ -27,6 +27,8 @@ export const queryKeys = {
   // Server-only reads.
   taskHistory: (taskId: Uuid) => ['remote', 'task-history', taskId] as const,
   profile: () => ['profile'] as const,
+  // Device state, refreshed by every reminder reconcile (app start, foreground, sync).
+  notificationPermission: () => ['device', 'notification-permission'] as const,
   streaks: () => [SERVER_COMPUTED_QUERY_KEY, 'streaks'] as const,
   // The local date in the key refetches the rate when the day (or week) changes.
   weeklyCompletion: (today: IsoDate) =>

@@ -27,6 +27,18 @@ export interface Recurrence {
   end_date: IsoDate | null;
 }
 
+/**
+ * One reminder rule (backend TaskReminder). Exactly one anchor is set: minutes before the
+ * occurrence's due time (0 = at the due time), or a local time of day on its date.
+ */
+export interface TaskReminder {
+  /** Client-generated, kept when the rule is edited. */
+  id: Uuid;
+  minutes_before: number | null;
+  /** HH:MM (the API returns HH:MM:SS). */
+  time_of_day: string | null;
+}
+
 export interface Task {
   id: Uuid;
   title: string;
@@ -36,10 +48,8 @@ export interface Task {
   difficulty: number;
   due_date: IsoDate | null;
   due_time: string | null;
-  /** Local time of day (HH:MM[:SS]) to remind on each occurrence's date. */
-  reminder_time: string | null;
-  /** Remind again every N minutes until completed; null = remind once. */
-  reminder_repeat_interval_minutes: number | null;
+  /** The task's reminder rules, applied to each of its dated occurrences. */
+  reminders: TaskReminder[];
   timezone: string;
   is_active: boolean;
   recurrence: Recurrence | null;
@@ -76,10 +86,9 @@ export interface Category {
   updated_at: IsoDateTime;
 }
 
+/** Account settings. Notification preferences are per device (features/reminders). */
 export interface UserSettings {
   timezone: string;
-  notifications_enabled: boolean;
-  daily_reminder_time: string | null;
 }
 
 export interface Profile {

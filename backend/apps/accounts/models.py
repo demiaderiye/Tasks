@@ -61,8 +61,8 @@ class UserSettings(TimestampedModel):
     # IANA name. New tasks capture it so their schedules stay deterministic even if the
     # user later travels and changes this value.
     timezone = models.CharField(max_length=64, default="UTC", validators=[validate_timezone_name])
-    notifications_enabled = models.BooleanField(default=True)
-    daily_reminder_time = models.TimeField(null=True, blank=True)
+    # Notification delivery preferences (reminders on/off, daily planning and review) are
+    # per device and live on the device; only the task reminder rules are account data.
 
     class Meta:
         verbose_name_plural = "user settings"

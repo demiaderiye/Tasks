@@ -1,5 +1,6 @@
+import uuid
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, time, timedelta
 from typing import Any
 
 from django.db.models import QuerySet
@@ -10,15 +11,24 @@ from apps.accounts.models import User
 from apps.accounts.request_user import authenticated_user
 from apps.tasks import config
 from apps.tasks.filters import OccurrenceStatus
-from apps.tasks.models import Task, TaskCategory, TaskCompletion, TaskPriority, TaskSchedule
+from apps.tasks.models import (
+    Task,
+    TaskCategory,
+    TaskCompletion,
+    TaskPriority,
+    TaskReminder,
+    TaskSchedule,
+)
 from apps.tasks.occurrence_state import OccurrenceState
 from apps.tasks.occurrences import VirtualOccurrence
 from apps.tasks.recurrence import Frequency
 from apps.tasks.selectors import UpcomingQuery, owned_categories
 from apps.tasks.services import (
     RecurrenceInput,
+    ReminderInput,
     TaskInput,
     recurrence_input_from_schedule,
+    reminder_inputs_of,
 )
 from apps.tasks.weekly_completion import earliest_week_start, week_start_of
 
@@ -136,6 +146,47 @@ class OwnedCategoryField(serializers.PrimaryKeyRelatedField[TaskCategory]):
         return owned_categories(_context_user(self))
 
 
+class TaskReminderSerializer(serializers.Serializer[TaskReminder]):
+    """One reminder rule. Exactly one of ``minutes_before`` and ``time_of_day``."""
+
+    id = serializers.UUIDField(
+        required=False, help_text="Client-generated; keep it when editing the rule."
+    )
+    minutes_before = serializers.IntegerField(
+        required=False,
+        allow_null=True,
+        default=None,
+        min_value=0,
+        max_value=config.REMINDER_MAX_MINUTES_BEFORE,
+        help_text="Minutes before each occurrence's due time (0 = at the due time).",
+    )
+    time_of_day = serializers.TimeField(
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text="Local time on each occurrence's date (for tasks without a due time).",
+    )
+
+    def validate_time_of_day(self, value: time | None) -> time | None:
+        # Minute precision: "09:00" and "09:00:30" are the same reminder.
+        return None if value is None else value.replace(second=0, microsecond=0)
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        # .get: inside a PATCH (partial) DRF applies no defaults to nested fields, yet a
+        # rule is always sent whole because the list replaces the task's set.
+        if (attrs.get("minutes_before") is None) == (attrs.get("time_of_day") is None):
+            raise serializers.ValidationError("Set either minutes_before or time_of_day.")
+        return attrs
+
+
+def _reminder_input(attrs: dict[str, Any]) -> ReminderInput:
+    return ReminderInput(
+        id=attrs.get("id") or uuid.uuid4(),
+        minutes_before=attrs.get("minutes_before"),
+        time_of_day=attrs.get("time_of_day"),
+    )
+
+
 TASK_CREATE_DEFAULTS: dict[str, Any] = {
     "description": "",
     "category": None,
@@ -144,8 +195,7 @@ TASK_CREATE_DEFAULTS: dict[str, Any] = {
     "due_date": None,
     "due_time": None,
     "recurrence_schedule": None,
-    "reminder_time": None,
-    "reminder_repeat_interval_minutes": None,
+    "reminders": (),
 }
 
 
@@ -164,17 +214,13 @@ class TaskSerializer(serializers.ModelSerializer[Task]):
     timezone = serializers.CharField(read_only=True)
     recurrence = RecurrenceField(source="recurrence_schedule", required=False, allow_null=True)
     schedule_version = serializers.IntegerField(source="current_schedule.version", read_only=True)
-    reminder_time = serializers.TimeField(
+    reminders = TaskReminderSerializer(
+        many=True,
         required=False,
-        allow_null=True,
-        help_text="Local time of day to remind on each occurrence's date.",
-    )
-    reminder_repeat_interval_minutes = serializers.IntegerField(
-        required=False,
-        allow_null=True,
-        min_value=config.REMINDER_REPEAT_INTERVAL_MIN_MINUTES,
-        max_value=config.REMINDER_REPEAT_INTERVAL_MAX_MINUTES,
-        help_text="Remind again every N minutes until completed (same day, capped); null = once.",
+        help_text=(
+            "The task's complete set of reminder rules (sending it replaces the set; "
+            "omit it to keep the current rules)."
+        ),
     )
 
     class Meta:
@@ -188,8 +234,7 @@ class TaskSerializer(serializers.ModelSerializer[Task]):
             "difficulty",
             "due_date",
             "due_time",
-            "reminder_time",
-            "reminder_repeat_interval_minutes",
+            "reminders",
             "timezone",
             "is_active",
             "recurrence",
@@ -215,21 +260,37 @@ class TaskSerializer(serializers.ModelSerializer[Task]):
             raise serializers.ValidationError(
                 {"due_date": "Recurring tasks use recurrence.start_date instead of due_date."}
             )
-        self._validate_reminder(attrs, is_recurring=is_recurring)
+        self._validate_reminder_anchors(attrs, is_recurring=is_recurring)
         return attrs
 
-    def _validate_reminder(self, attrs: dict[str, Any], *, is_recurring: bool) -> None:
-        reminder_time = self._resolved("reminder_time", attrs)
-        if reminder_time is None:
-            if self._resolved("reminder_repeat_interval_minutes", attrs) is not None:
-                raise serializers.ValidationError(
-                    {"reminder_repeat_interval_minutes": "Set a reminder time first."}
-                )
+    def validate_reminders(self, value: list[dict[str, Any]]) -> tuple[ReminderInput, ...]:
+        if len(value) > config.MAX_REMINDERS_PER_TASK:
+            raise serializers.ValidationError(
+                f"At most {config.MAX_REMINDERS_PER_TASK} reminders per task."
+            )
+        reminders = tuple(_reminder_input(attrs) for attrs in value)
+        offsets = [r.minutes_before for r in reminders if r.minutes_before is not None]
+        times = [r.time_of_day for r in reminders if r.time_of_day is not None]
+        if len(set(offsets)) != len(offsets) or len(set(times)) != len(times):
+            raise serializers.ValidationError("This reminder is already set.")
+        if len({r.id for r in reminders}) != len(reminders):
+            raise serializers.ValidationError("Each reminder needs its own id.")
+        return reminders
+
+    def _validate_reminder_anchors(self, attrs: dict[str, Any], *, is_recurring: bool) -> None:
+        """Checked against the task as it will be after this request, so a schedule edit
+        that removes a reminder's anchor is refused rather than leaving a rule that can
+        never fire."""
+        reminders: tuple[ReminderInput, ...] = self._resolved("reminders", attrs)
+        if not reminders:
             return
         # A reminder fires on an occurrence's date; an undated task has none.
         if not is_recurring and self._resolved("due_date", attrs) is None:
+            raise serializers.ValidationError({"reminders": "Set a due date to get reminders."})
+        has_offset = any(r.minutes_before is not None for r in reminders)
+        if has_offset and self._resolved("due_time", attrs) is None:
             raise serializers.ValidationError(
-                {"reminder_time": "Set a due date to get a reminder."}
+                {"reminders": "Reminders before the due time need a due time."}
             )
 
     def to_task_input(self) -> TaskInput:
@@ -246,10 +307,7 @@ class TaskSerializer(serializers.ModelSerializer[Task]):
             due_date=self._resolved("due_date", attrs),
             due_time=self._resolved("due_time", attrs),
             recurrence=recurrence,
-            reminder_time=self._resolved("reminder_time", attrs),
-            reminder_repeat_interval_minutes=self._resolved(
-                "reminder_repeat_interval_minutes", attrs
-            ),
+            reminders=self._resolved("reminders", attrs),
         )
 
     def _resolved(self, name: str, attrs: dict[str, Any]) -> Any:
@@ -258,6 +316,8 @@ class TaskSerializer(serializers.ModelSerializer[Task]):
         if name in attrs:
             return attrs[name]
         if self.instance is not None:
+            if name == "reminders":  # a related manager on the model, not a value
+                return reminder_inputs_of(self.instance)
             return getattr(self.instance, name, None)
         return TASK_CREATE_DEFAULTS.get(name)
 

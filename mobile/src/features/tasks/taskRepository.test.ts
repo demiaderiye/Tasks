@@ -1,7 +1,12 @@
 import { describe, expect, it } from '@jest/globals';
 import type { SQLiteBindValue, SQLiteDatabase } from 'expo-sqlite';
 
-import { getUpcomingEntries } from './taskRepository';
+import { migrateDatabase } from '@/storage/database';
+import { nodeDatabase } from '@/testing/nodeDatabase';
+import { addTaskWithOccurrences, offset } from '@/testing/reminderFixtures';
+
+import { completeOccurrence } from './taskCommands';
+import { getOpenOccurrenceKeys, getReminderCandidates, getUpcomingEntries } from './taskRepository';
 import { DEFAULT_UPCOMING_FILTERS, type UpcomingQuery } from './upcoming';
 
 const TODAY = '2026-11-12';
@@ -41,8 +46,7 @@ const ROW = {
   task_difficulty: 2,
   task_due_date: null,
   task_due_time: null,
-  task_reminder_time: null,
-  task_reminder_repeat_interval_minutes: null,
+  task_reminders: '[]',
   task_timezone: 'UTC',
   task_is_active: 1,
   task_recurrence: '{"frequency":"daily","interval":1}',
@@ -103,5 +107,52 @@ describe('getUpcomingEntries', () => {
     expect(entry?.task.title).toBe('Gym');
     expect(entry?.task.recurrence?.frequency).toBe('daily');
     expect(entry?.state).toBe('upcoming');
+  });
+});
+
+describe('reminder reads', () => {
+  async function seeded() {
+    const db = nodeDatabase();
+    await migrateDatabase(db);
+    await addTaskWithOccurrences(db, 'a', [offset(15)], ['2026-11-13', '2026-11-14', '2026-11-20']);
+    await addTaskWithOccurrences(db, 'none', [], ['2026-11-13']);
+    await addTaskWithOccurrences(db, 'archived', [offset(15)], ['2026-11-13']);
+    await db.runAsync("UPDATE tasks SET is_active = 0 WHERE id = 'archived'");
+    await db.runAsync("UPDATE occurrences SET is_cancelled = 1 WHERE id = 'a:2026-11-14'");
+    return db;
+  }
+
+  it('lists open occurrences in range of active tasks that have rules', async () => {
+    const db = await seeded();
+    await completeOccurrence(db, 'a:2026-11-13');
+    await addTaskWithOccurrences(db, 'b', [offset(60)], ['2026-11-19']);
+
+    const candidates = await getReminderCandidates(db, '2026-11-13', '2026-11-19');
+
+    expect(candidates).toEqual([
+      {
+        taskId: 'b',
+        taskTitle: 'Task b',
+        occurrenceKey: 'b:2026-11-19',
+        scheduledFor: '2026-11-19',
+        dueTime: '14:00:00',
+        timeZone: 'UTC',
+        reminders: [offset(60)],
+      },
+    ]);
+  });
+
+  it('tells which keys are still open', async () => {
+    const db = await seeded();
+
+    const open = await getOpenOccurrenceKeys(db, [
+      'a:2026-11-13',
+      'a:2026-11-14',
+      'archived:2026-11-13',
+      'a:2026-12-31',
+    ]);
+
+    expect(open).toEqual(new Set(['a:2026-11-13']));
+    expect(await getOpenOccurrenceKeys(db, [])).toEqual(new Set());
   });
 });

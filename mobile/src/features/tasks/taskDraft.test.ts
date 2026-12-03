@@ -26,8 +26,11 @@ const existingTask: Task = {
   difficulty: 3,
   due_date: null,
   due_time: '07:30:00',
-  reminder_time: '07:00:00',
-  reminder_repeat_interval_minutes: 10,
+  // As the API sends them: server order, times with seconds.
+  reminders: [
+    { id: 'r-hour', minutes_before: 60, time_of_day: null },
+    { id: 'r-morning', minutes_before: null, time_of_day: '06:00:00' },
+  ],
   timezone: 'UTC',
   is_active: true,
   recurrence: {
@@ -108,44 +111,89 @@ describe('changedFields', () => {
   });
 
   describe('reminders', () => {
-    it('sends no repeat interval unless repeating is on', () => {
-      const once = formValuesToDraft(
-        values({ dueDate: TODAY, reminderTime: '09:00', repeatIntervalMinutes: 30 }),
-      );
-      const repeating = formValuesToDraft(
-        values({ dueDate: TODAY, reminderTime: '09:00', repeatReminder: true }),
-      );
-
-      expect(once.reminder_repeat_interval_minutes).toBeNull();
-      expect(repeating.reminder_repeat_interval_minutes).toBe(15);
+    const offset = (id: string, minutes: number) => ({
+      id,
+      minutes_before: minutes,
+      time_of_day: null,
     });
+    const at = (id: string, time: string) => ({ id, minutes_before: null, time_of_day: time });
 
-    it('drops the repeat when the reminder itself is cleared', () => {
-      const draft = formValuesToDraft(values({ reminderTime: null, repeatReminder: true }));
-
-      expect(draft.reminder_time).toBeNull();
-      expect(draft.reminder_repeat_interval_minutes).toBeNull();
-    });
-
-    it('requires a due date for a one-time reminder', () => {
-      const undated = taskFormSchema.safeParse(values({ reminderTime: '09:00' }));
-      const recurring = taskFormSchema.safeParse(
-        values({ scheduleType: 'recurring', reminderTime: '09:00' }),
-      );
-
-      expect(undated.success).toBe(false);
-      expect(recurring.success).toBe(true);
-    });
-
-    it('loads and round-trips existing reminder settings', () => {
+    it('loads existing rules and sends nothing when they are unchanged', () => {
       const form = taskToFormValues(existingTask, TODAY);
 
-      expect([form.reminderTime, form.repeatReminder, form.repeatIntervalMinutes]).toEqual([
-        '07:00',
-        true,
-        10,
-      ]);
+      expect(form.reminders).toEqual([offset('r-hour', 60), at('r-morning', '06:00')]);
       expect(changedFields(existingTask, formValuesToDraft(form))).toEqual({});
+    });
+
+    it('sends the whole rule set, in display order, when one rule changes', () => {
+      const form = taskToFormValues(existingTask, TODAY);
+      const edited = { ...form, reminders: [at('r-morning', '06:00'), offset('r-hour', 15)] };
+
+      expect(changedFields(existingTask, formValuesToDraft(edited))).toEqual({
+        reminders: [offset('r-hour', 15), at('r-morning', '06:00')],
+      });
+    });
+
+    it('accepts no reminders on any task', () => {
+      expect(taskFormSchema.safeParse(values({ reminders: [] })).success).toBe(true);
+    });
+
+    it.each([
+      ['an undated one-time task', values({ reminders: [at('a', '09:00')] }), 'due date'],
+      [
+        'an offset without a due time',
+        values({ dueDate: TODAY, reminders: [offset('a', 15)] }),
+        'due time',
+      ],
+      [
+        'two rules with one anchor',
+        values({
+          dueDate: TODAY,
+          dueTime: '10:00',
+          reminders: [offset('a', 15), offset('b', 15)],
+        }),
+        'already set',
+      ],
+      [
+        'the same time of day twice',
+        values({ dueDate: TODAY, reminders: [at('a', '09:00'), at('b', '09:00:00')] }),
+        'already set',
+      ],
+    ])('rejects %s', (_case, invalid, message) => {
+      const result = taskFormSchema.safeParse(invalid);
+
+      expect(result.success).toBe(false);
+      expect(result.error?.issues.map((issue) => issue.message).join()).toContain(message);
+    });
+
+    it('allows a time of day on a dated task without a due time, and on recurring tasks', () => {
+      const untimed = values({ dueDate: TODAY, reminders: [at('a', '09:00')] });
+      const recurring = values({
+        scheduleType: 'recurring',
+        dueTime: '07:30',
+        reminders: [offset('a', 0), offset('b', 1440), at('c', '06:00')],
+      });
+
+      expect(taskFormSchema.safeParse(untimed).success).toBe(true);
+      expect(taskFormSchema.safeParse(recurring).success).toBe(true);
+    });
+
+    it('rejects more rules than the server allows', () => {
+      const tooMany = values({
+        dueDate: TODAY,
+        dueTime: '10:00',
+        reminders: [0, 5, 15, 30, 60, 120].map((minutes) => offset(String(minutes), minutes)),
+      });
+
+      expect(taskFormSchema.safeParse(tooMany).success).toBe(false);
+    });
+
+    it('keeps the rules when unrelated fields change', () => {
+      const form = taskToFormValues(existingTask, TODAY);
+
+      expect(changedFields(existingTask, formValuesToDraft({ ...form, title: 'Run' }))).toEqual({
+        title: 'Run',
+      });
     });
   });
 });

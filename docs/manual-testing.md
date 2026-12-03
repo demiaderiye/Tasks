@@ -102,19 +102,61 @@ Checked on the Android emulator on 2026-11-13 unless marked **Untested**.
 - [ ] **Untested on device:** recurring → one-time, and an offline completion while
       another device changes the schedule (covered by `tests/test_multi_device_sync.py`).
 
-### Task reminders
+### Notifications and task reminders
 
-The first two items were checked on the Android emulator on 2026-11-12; the rest are
-**Untested** on a device.
+Checked on the Android emulator (Android 16, API 36, development build, local API) on
+2026-12-03 unless marked **Untested**. Pending alarms were read with
+`adb shell dumpsys alarm` and delivered notifications with `dumpsys notification`.
 
-- [ ] Edit a task due today: set "Remind me at" two minutes from now. On first save the
-      app asks for notification permission. The notification arrives, and tapping it
-      opens the task.
-- [ ] Turn on "Remind again if not completed" with 5 min: follow-ups keep arriving every
-      5 minutes. Complete the task (also while offline) and no further reminders arrive.
-- [ ] An undated one-time task cannot save a reminder ("Set a due date to get a reminder").
-- [ ] Settings → Notifications off: no reminders arrive; on again: they are rescheduled.
-- [ ] Sign out: no reminders arrive for the signed-out account.
+Permission
+- [x] No prompt at launch or sign-in. Settings → Notifications reads "Not asked yet".
+- [x] Saving a new task with reminders shows the system prompt once (the form said "This
+      device will ask to allow notifications when you save"); Allow schedules them.
+- [x] Revoked in system settings, then back in the app: everything pending is cancelled,
+      Settings reads "Not allowed" with Allow notifications. Granted again: all restored.
+- [x] Denied with "don't ask again" (`user-fixed`): Allow notifications reports
+      "Blocked in system settings"; Open system settings opens the app's system page.
+
+Rules and scheduling
+- [x] The Reminders section: presets (At time, 5/15/30 min, 1/2 h, 1 day, Custom), "15
+      minutes before" and "At the due time" listed in server order with Edit/Remove; a
+      duplicate shows "This reminder is already set."; the rules synced to the server.
+- [x] Exactly one alarm per open occurrence and rule; a daily untimed task with an 18:00
+      rule fills the 14-day horizon (Dec 3–16) and no further.
+- [x] A rule added from another device (API) arrives with the next sync and is scheduled.
+- [x] Changing the daily planning time replaces its alarm (no duplicate).
+- [x] Task reminders off on this device: only the daily notification stays; on again:
+      every reminder is back.
+
+Delivery (all alarms are inexact; see the timing note below)
+- [x] App in the background: "Call the dentist" / "Due today at 12:40" with Complete and
+      Snooze 10 min; no description.
+- [x] App process killed (not force-stopped): the daily planning notification arrived;
+      tapping it cold-started the app into Today. The next day's alarm was re-armed.
+- [x] App in the foreground: the reminder was posted.
+- [x] Tapping a reminder opens its task.
+- [x] Snooze 10 min: the notification is dismissed, a `task-snooze` alarm is set 10
+      minutes out, and it is delivered again.
+- [x] Complete while offline: the occurrence shows Done, the notification is dismissed,
+      the task opens; after reconnecting the server has the completion
+      (`source: offline_sync`, completed at the tap time).
+- [x] Reboot: all 15 alarms were re-armed by the boot receiver without opening the app
+      (about a minute after boot).
+- [x] Force stop: Android removes all alarms (platform rule); opening the app restores
+      them.
+- [x] Sign out: all 28 pending alarms cancelled and the delivered reminder dismissed;
+      signing back in re-plans them from synced data.
+- [x] Send test notification posts on the Task reminders channel.
+
+Timing (observed): without the exact-alarm permission Android gives each alarm a delivery
+window of 75% of its lead time, capped at one hour, and delivered at the end of that
+window in 3 of 4 cases (12:25 → 12:29:16, a 1 m 49 s window → +1 m 49 s, a 1 m 3 s window
+→ +1 m 3 s); two alarms batched together arrived 2.5 minutes after the earlier one. Since
+reminders are scheduled up to 14 days ahead, most carry the full one-hour window.
+
+- [ ] **Untested:** a physical device (Doze, OEM battery savers), the lock screen with a
+      screen lock set (content shows, actions require unlocking), TalkBack on the
+      Reminders sheet, a time zone or DST change on the device, iOS.
 
 ### Streaks
 
