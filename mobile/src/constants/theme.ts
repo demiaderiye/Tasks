@@ -52,6 +52,9 @@ export const spacing = { xxs: 2, xs: 4, sm: 8, md: 12, lg: 16, xl: 24 } as const
 
 export const radius = { md: 10, lg: 16, pill: 999 } as const;
 
+/** Smallest tappable size (dp), Android's accessibility guideline. */
+export const MIN_TOUCH_SIZE = 48;
+
 /** Type scale (sp). Prefer the `typography` roles below; use sizes for one-off emphasis. */
 export const fontSizes = {
   xs: 12,

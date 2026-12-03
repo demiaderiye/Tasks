@@ -15,12 +15,13 @@ import { UpcomingControls } from '@/features/tasks/components/UpcomingControls';
 import { useToday, useToggleOccurrence, useUpcomingEntries } from '@/features/tasks/hooks';
 import {
   customRangeError,
+  DEFAULT_UPCOMING_FILTERS,
   groupByDate,
-  hasActiveFilters,
   initialUpcomingSelection,
   selectedRange,
 } from '@/features/tasks/upcoming';
 import { formatDisplayDate } from '@/lib/dates';
+import { countActiveFilters } from '@/lib/filters';
 
 export default function UpcomingScreen() {
   const styles = useStyles();
@@ -42,7 +43,7 @@ export default function UpcomingScreen() {
     <LoadingState />
   ) : error ? (
     <ErrorMessage error={error} onRetry={() => void refetch()} />
-  ) : hasActiveFilters(selection.filters) ? (
+  ) : countActiveFilters(selection.filters, DEFAULT_UPCOMING_FILTERS) > 0 ? (
     <EmptyState title="Nothing matches" message="Try other filters or reset them." />
   ) : (
     <EmptyState title="Nothing coming up" message="No tasks are scheduled in this range." />
@@ -50,6 +51,15 @@ export default function UpcomingScreen() {
 
   return (
     <Screen scroll={false}>
+      {/* Stays in place while the list scrolls; everything else is the list. */}
+      <UpcomingControls
+        selection={selection}
+        range={range}
+        onChange={setSelection}
+        today={today}
+        categories={categories}
+        rangeError={rangeError}
+      />
       <SectionList
         sections={groupByDate(data ?? [])}
         keyExtractor={(entry) => entry.occurrence.id}
@@ -59,18 +69,7 @@ export default function UpcomingScreen() {
         refreshControl={
           <ThemedRefreshControl refreshing={isSyncing} onRefresh={() => void syncNow()} />
         }
-        ListHeaderComponent={
-          <>
-            <SyncStatusBanner />
-            <UpcomingControls
-              selection={selection}
-              onChange={setSelection}
-              today={today}
-              categories={categories}
-              rangeError={rangeError}
-            />
-          </>
-        }
+        ListHeaderComponent={<SyncStatusBanner />}
         renderSectionHeader={({ section }) => (
           <Text style={styles.date} accessibilityRole="header">
             {formatDisplayDate(section.date)}

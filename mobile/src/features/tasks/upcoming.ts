@@ -8,7 +8,7 @@
  */
 import type { IsoDate, Priority, Uuid } from '@/api/types';
 import { OCCURRENCE_WINDOW_DAYS, UPCOMING_DEFAULT_DAYS } from '@/constants/tasks';
-import { addDaysToIsoDate } from '@/lib/dates';
+import { addDaysToIsoDate, formatDisplayDate } from '@/lib/dates';
 
 import type { OccurrenceEntry } from './taskRepository';
 
@@ -92,10 +92,11 @@ export function selectedRange(selection: UpcomingSelection, today: IsoDate): Dat
   return selection.range === 'custom' ? selection.custom : presetRange(selection.range, today);
 }
 
-export function hasActiveFilters(filters: UpcomingFilters): boolean {
-  return (Object.keys(DEFAULT_UPCOMING_FILTERS) as (keyof UpcomingFilters)[]).some(
-    (key) => filters[key] !== DEFAULT_UPCOMING_FILTERS[key],
-  );
+/** The dates a range covers, as shown on the range button ("Thu, Nov 13 – Wed, Nov 19"). */
+export function describeRangeDates(range: DateRange): string {
+  return range.start === range.end
+    ? formatDisplayDate(range.start)
+    : `${formatDisplayDate(range.start)} – ${formatDisplayDate(range.end)}`;
 }
 
 export interface DateSection {

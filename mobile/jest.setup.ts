@@ -8,3 +8,8 @@ jest.mock('expo-secure-store', () => ({
   setItemAsync: jest.fn(async () => undefined),
   deleteItemAsync: jest.fn(async () => undefined),
 }));
+
+// Zero insets without a SafeAreaProvider (the library's own mock).
+jest.mock('react-native-safe-area-context', () =>
+  jest.requireActual<{ default: object }>('react-native-safe-area-context/jest/mock').default,
+);

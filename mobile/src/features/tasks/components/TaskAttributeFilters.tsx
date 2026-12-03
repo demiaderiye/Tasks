@@ -30,12 +30,14 @@ export function TaskAttributeFilters({
   return (
     <>
       <ChoiceChips
+        label="Priority"
         options={PRIORITY_OPTIONS}
         isSelected={(value) => value === priority}
         onPress={onPriorityChange}
       />
       {categories.length > 0 ? (
         <ChoiceChips
+          label="Category"
           options={categoryOptions}
           isSelected={(value) => value === categoryId}
           onPress={onCategoryChange}

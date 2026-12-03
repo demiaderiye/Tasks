@@ -2,17 +2,20 @@ import { describe, expect, it } from '@jest/globals';
 
 import type { Task } from '@/api/types';
 import { OCCURRENCE_WINDOW_DAYS, UPCOMING_DEFAULT_DAYS } from '@/constants/tasks';
+import { formatDisplayDate } from '@/lib/dates';
+import { countActiveFilters } from '@/lib/filters';
 
 import type { OccurrenceEntry } from './taskRepository';
 import {
   DEFAULT_UPCOMING_FILTERS,
   RANGE_LABELS,
   customRangeError,
+  describeRangeDates,
   groupByDate,
-  hasActiveFilters,
   initialUpcomingSelection,
   presetRange,
   selectedRange,
+  type UpcomingFilters,
 } from './upcoming';
 
 const TODAY = '2026-11-12';
@@ -94,6 +97,15 @@ describe('upcoming ranges', () => {
     );
   });
 
+  it('describes the dates a range covers', () => {
+    expect(describeRangeDates(presetRange('tomorrow', TODAY))).toBe(
+      formatDisplayDate('2026-11-13'),
+    );
+    expect(describeRangeDates(presetRange('week', TODAY))).toBe(
+      `${formatDisplayDate('2026-11-13')} – ${formatDisplayDate('2026-11-19')}`,
+    );
+  });
+
   it('accepts custom ranges from tomorrow through the sync horizon', () => {
     expect(customRangeError({ start: '2026-11-13', end: '2026-12-12' }, TODAY)).toBeNull();
     expect(customRangeError({ start: '2026-11-20', end: '2026-11-20' }, TODAY)).toBeNull();
@@ -109,12 +121,15 @@ describe('upcoming ranges', () => {
 });
 
 describe('upcoming filters', () => {
-  it('reports whether any filter differs from the defaults', () => {
-    expect(hasActiveFilters(DEFAULT_UPCOMING_FILTERS)).toBe(false);
-    expect(hasActiveFilters({ ...DEFAULT_UPCOMING_FILTERS, priority: 3 })).toBe(true);
-    expect(hasActiveFilters({ ...DEFAULT_UPCOMING_FILTERS, kind: 'recurring' })).toBe(true);
-    expect(hasActiveFilters({ ...DEFAULT_UPCOMING_FILTERS, status: 'all' })).toBe(true);
-    expect(hasActiveFilters({ ...DEFAULT_UPCOMING_FILTERS, categoryId: 'c1' })).toBe(true);
+  it('counts each filter that differs from the defaults', () => {
+    const count = (changes: Partial<UpcomingFilters>) =>
+      countActiveFilters({ ...DEFAULT_UPCOMING_FILTERS, ...changes }, DEFAULT_UPCOMING_FILTERS);
+    expect(count({})).toBe(0);
+    expect(count({ priority: 3 })).toBe(1);
+    expect(count({ kind: 'recurring' })).toBe(1);
+    expect(count({ status: 'all' })).toBe(1);
+    expect(count({ categoryId: 'c1' })).toBe(1);
+    expect(count({ categoryId: 'c1', priority: 4, kind: 'one_time', status: 'completed' })).toBe(4);
   });
 });
 

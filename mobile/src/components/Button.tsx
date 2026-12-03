@@ -1,6 +1,7 @@
 import { ActivityIndicator, Pressable, StyleSheet, Text } from 'react-native';
 
 import {
+  MIN_TOUCH_SIZE,
   fontSizes,
   fontWeights,
   opacity,
@@ -63,7 +64,7 @@ export function Button({
 
 const styles = StyleSheet.create({
   base: {
-    minHeight: 48,
+    minHeight: MIN_TOUCH_SIZE,
     borderRadius: radius.md,
     paddingHorizontal: spacing.lg,
     alignItems: 'center',

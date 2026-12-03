@@ -1,9 +1,10 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
+import { StyleSheet, View } from 'react-native';
 
-import type { Priority, Uuid } from '@/api/types';
 import { Button } from '@/components/Button';
 import { ChoiceChips } from '@/components/ChoiceChips';
+import { FilterSheet } from '@/components/FilterSheet';
 import { EmptyState, ErrorMessage, LoadingState } from '@/components/StatusViews';
 import { Screen } from '@/components/Screen';
 import { TextField } from '@/components/TextField';
@@ -13,7 +14,8 @@ import { TaskAttributeFilters } from '@/features/tasks/components/TaskAttributeF
 import { TaskCard } from '@/features/tasks/components/TaskCard';
 import { describeSchedule } from '@/features/tasks/format';
 import { useTaskList } from '@/features/tasks/hooks';
-import type { TaskStatusFilter } from '@/features/tasks/taskRepository';
+import type { TaskListFilters, TaskStatusFilter } from '@/features/tasks/taskRepository';
+import { countActiveFilters } from '@/lib/filters';
 
 const STATUS_OPTIONS: { value: TaskStatusFilter; label: string }[] = [
   { value: 'open', label: 'Open' },
@@ -21,14 +23,18 @@ const STATUS_OPTIONS: { value: TaskStatusFilter; label: string }[] = [
   { value: 'archived', label: 'Archived' },
 ];
 
+type SheetFilters = Omit<TaskListFilters, 'search'>;
+
+const DEFAULT_FILTERS: SheetFilters = { status: 'open', priority: null, categoryId: null };
+
 export default function AllTasksScreen() {
   const [search, setSearch] = useState('');
-  const [status, setStatus] = useState<TaskStatusFilter>('open');
-  const [priority, setPriority] = useState<Priority | null>(null);
-  const [categoryId, setCategoryId] = useState<Uuid | null>(null);
+  const [filters, setFilters] = useState<SheetFilters>(DEFAULT_FILTERS);
   const categories = useCategories().data ?? [];
   const categoryColors = useCategoryColors();
-  const { data, isLoading, error, refetch } = useTaskList({ search, status, priority, categoryId });
+  const { data, isLoading, error, refetch } = useTaskList({ search, ...filters });
+  const changeFilters = (changes: Partial<SheetFilters>) =>
+    setFilters((current) => ({ ...current, ...changes }));
 
   return (
     <Screen>
@@ -40,14 +46,26 @@ export default function AllTasksScreen() {
         onChangeText={setSearch}
         autoCorrect={false}
       />
-      <ChoiceChips options={STATUS_OPTIONS} isSelected={(v) => v === status} onPress={setStatus} />
-      <TaskAttributeFilters
-        priority={priority}
-        categoryId={categoryId}
-        categories={categories}
-        onPriorityChange={setPriority}
-        onCategoryChange={setCategoryId}
-      />
+      <View style={styles.filterRow}>
+        <FilterSheet
+          activeCount={countActiveFilters(filters, DEFAULT_FILTERS)}
+          onReset={() => setFilters(DEFAULT_FILTERS)}
+        >
+          <ChoiceChips
+            label="Status"
+            options={STATUS_OPTIONS}
+            isSelected={(value) => value === filters.status}
+            onPress={(status) => changeFilters({ status })}
+          />
+          <TaskAttributeFilters
+            priority={filters.priority}
+            categoryId={filters.categoryId}
+            categories={categories}
+            onPriorityChange={(priority) => changeFilters({ priority })}
+            onCategoryChange={(categoryId) => changeFilters({ categoryId })}
+          />
+        </FilterSheet>
+      </View>
 
       {isLoading ? <LoadingState /> : null}
       {error ? <ErrorMessage error={error} onRetry={() => void refetch()} /> : null}
@@ -70,3 +88,8 @@ export default function AllTasksScreen() {
     </Screen>
   );
 }
+
+const styles = StyleSheet.create({
+  // Keeps the Filters button as wide as its content.
+  filterRow: { flexDirection: 'row' },
+});
