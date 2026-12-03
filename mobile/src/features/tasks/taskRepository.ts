@@ -245,15 +245,6 @@ export async function getTaskOccurrences(
   return rows.map((row) => toEntry(row, today));
 }
 
-export async function getOccurrenceEntry(
-  db: SQLiteDatabase,
-  occurrenceId: Uuid,
-  today: IsoDate,
-): Promise<OccurrenceEntry | null> {
-  const row = await db.getFirstAsync<JoinedRow>(`${JOINED_SELECT} WHERE o.id = ?`, [occurrenceId]);
-  return row ? toEntry(row, today) : null;
-}
-
 /**
  * Incomplete, live occurrences of active tasks with a reminder, dated in [from, to].
  * Offline-completed occurrences already have completed_at set, so they drop out at once.

@@ -20,7 +20,8 @@ interface TaskCardProps {
   categoryColor?: string | null;
   badge?: { label: string; tone: 'neutral' | 'warning' | 'success' };
   completion?: CompletionControl;
-  onPress: () => void;
+  /** Opens the task; without it the row is not a button (e.g. history rows). */
+  onPress?: () => void;
 }
 
 /** Presentational task row; callers own data loading and actions. */
@@ -36,13 +37,19 @@ export function TaskCard({
 }: TaskCardProps) {
   const styles = useStyles();
   const colors = useColors();
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={title}
-      onPress={onPress}
-      style={({ pressed }) => [styles.card, pressed && styles.pressed]}
-    >
+  // Everything the row shows, in words: the difficulty diamonds and the badge's color
+  // mean nothing to a screen reader on their own.
+  const description = [
+    title,
+    subtitle,
+    `${PRIORITY_LABELS[priority]} priority`,
+    `difficulty ${difficulty}`,
+    badge?.label,
+  ]
+    .filter(Boolean)
+    .join(', ');
+  const content = (
+    <>
       <View style={[styles.categoryStripe, { backgroundColor: categoryColor ?? colors.border }]} />
       {completion ? (
         <Pressable
@@ -74,6 +81,23 @@ export function TaskCard({
           {badge ? <Text style={[styles.badge, styles[badge.tone]]}>{badge.label}</Text> : null}
         </View>
       </View>
+    </>
+  );
+  if (!onPress) {
+    return (
+      <View style={styles.card} accessibilityLabel={description}>
+        {content}
+      </View>
+    );
+  }
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={description}
+      onPress={onPress}
+      style={({ pressed }) => [styles.card, pressed && styles.pressed]}
+    >
+      {content}
     </Pressable>
   );
 }

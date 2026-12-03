@@ -91,7 +91,6 @@ export default function TaskDetailScreen() {
               today={today}
               categoryColor={category?.color}
               onToggle={toggle}
-              onOpen={() => undefined}
               showDate
             />
           ))}

@@ -71,12 +71,9 @@ export function presetRange(preset: UpcomingRangePreset, today: IsoDate): DateRa
   return { start: addDaysToIsoDate(today, 1), end: addDaysToIsoDate(today, PRESET_DAYS[preset]) };
 }
 
-/** Dates a custom range may use: tomorrow through the sync horizon. */
+/** Dates a custom range may use: tomorrow through the sync horizon (the widest preset). */
 export function upcomingBounds(today: IsoDate): DateRange {
-  return {
-    start: addDaysToIsoDate(today, 1),
-    end: addDaysToIsoDate(today, OCCURRENCE_WINDOW_DAYS),
-  };
+  return presetRange('month', today);
 }
 
 export function customRangeError(range: DateRange, today: IsoDate): string | null {

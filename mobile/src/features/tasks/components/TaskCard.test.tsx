@@ -16,10 +16,29 @@ describe('TaskCard', () => {
     const onPress = jest.fn();
     await render(<TaskCard {...baseProps} onPress={onPress} />);
 
-    await fireEvent.press(screen.getByLabelText('Morning run'));
+    await fireEvent.press(screen.getByRole('button', { name: /^Morning run/ }));
 
     expect(onPress).toHaveBeenCalledTimes(1);
     expect(screen.getByText('High')).toBeTruthy();
+  });
+
+  it('says everything the row shows, including the state badge', async () => {
+    await render(
+      <TaskCard {...baseProps} badge={{ label: 'Overdue', tone: 'warning' }} onPress={jest.fn()} />,
+    );
+
+    expect(
+      screen.getByRole('button', {
+        name: 'Morning run, Daily at 07:00, High priority, difficulty 4, Overdue',
+      }),
+    ).toBeTruthy();
+  });
+
+  it('is not a button when there is nothing to open', async () => {
+    await render(<TaskCard {...baseProps} />);
+
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(screen.getByLabelText(/^Morning run/)).toBeTruthy();
   });
 
   it('toggles completion through the checkbox', async () => {
