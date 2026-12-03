@@ -20,6 +20,7 @@ import type { ReminderCandidate } from '@/features/reminders/reminderPlan';
 
 import type { LocalOccurrenceRow } from './occurrenceKeys';
 import { resolveState, type OccurrenceFacts } from './occurrenceState';
+import type { ScheduleKindFilter, UpcomingQuery, UpcomingStatusFilter } from './upcoming';
 
 /** What SQLite stores per occurrence (state is derived locally; the version is not needed). */
 export type LocalOccurrence = Omit<Occurrence, 'state' | 'schedule_version'>;
@@ -107,6 +108,9 @@ const JOINED_SELECT = `SELECT o.*, ${NEXT_SCHEDULED_FOR}, ${TASK_COLUMNS.map(
 ).join(', ')}
   FROM occurrences o JOIN tasks t ON t.id = o.task_id`;
 
+/** Occurrence lists (Today, Upcoming): by date, then highest priority, then title. */
+const OCCURRENCE_ORDER = 'ORDER BY o.scheduled_for, t.priority DESC, t.title';
+
 function toTask(row: TaskRow): Task {
   return {
     id: row.id,
@@ -170,7 +174,7 @@ export async function getTodayEntries(
   const rows = await db.getAllAsync<JoinedRow>(
     `${JOINED_SELECT}
      WHERE t.is_active = 1 AND o.is_cancelled = 0 AND o.scheduled_for <= ?
-     ORDER BY o.scheduled_for, t.priority DESC, t.title`,
+     ${OCCURRENCE_ORDER}`,
     [today],
   );
   const entries = rows.map((row) => toEntry(row, today));
@@ -178,6 +182,46 @@ export async function getTodayEntries(
     dueToday: entries.filter((entry) => entry.occurrence.scheduled_for === today),
     overdue: entries.filter((entry) => entry.state === 'overdue'),
   };
+}
+
+// The task's current schedule decides one-time vs recurring: every future occurrence
+// comes from the current schedule version (as on the server).
+const KIND_CONDITIONS: Record<ScheduleKindFilter, string | null> = {
+  all: null,
+  one_time: 't.recurrence IS NULL',
+  recurring: 't.recurrence IS NOT NULL',
+};
+
+const UPCOMING_STATUS_CONDITIONS: Record<UpcomingStatusFilter, string | null> = {
+  open: 'o.completed_at IS NULL',
+  completed: 'o.completed_at IS NOT NULL',
+  all: null,
+};
+
+/** Occurrences of active tasks dated in [start, end], filtered like the API's Upcoming. */
+export async function getUpcomingEntries(
+  db: SQLiteDatabase,
+  query: UpcomingQuery,
+  today: IsoDate,
+): Promise<OccurrenceEntry[]> {
+  const conditions = ['t.is_active = 1', 'o.is_cancelled = 0', 'o.scheduled_for BETWEEN ? AND ?'];
+  const params: SQLiteBindValue[] = [query.start, query.end];
+  if (query.categoryId) {
+    conditions.push('t.category_id = ?');
+    params.push(query.categoryId);
+  }
+  if (query.priority) {
+    conditions.push('t.priority = ?');
+    params.push(query.priority);
+  }
+  for (const condition of [KIND_CONDITIONS[query.kind], UPCOMING_STATUS_CONDITIONS[query.status]]) {
+    if (condition) conditions.push(condition);
+  }
+  const rows = await db.getAllAsync<JoinedRow>(
+    `${JOINED_SELECT} WHERE ${conditions.join(' AND ')} ${OCCURRENCE_ORDER}`,
+    params,
+  );
+  return rows.map((row) => toEntry(row, today));
 }
 
 export async function getTaskOccurrences(

@@ -164,3 +164,24 @@ export interface StreakSummary {
   daily: StreakStatus;
   tasks: TaskStreak[];
 }
+
+// --- Weekly completion. Computed by the server (rules: docs/architecture.md §3b). ---
+
+export interface DayCompletion {
+  date: IsoDate;
+  scheduled: number;
+  completed: number;
+}
+
+export interface WeeklyCompletion {
+  week_start: IsoDate;
+  week_end: IsoDate;
+  /** Last day counted: today in the current week; later days are not due yet. */
+  counted_through: IsoDate;
+  scheduled: number;
+  completed: number;
+  /** Whole percent, rounded down; null when nothing was scheduled (no data). */
+  completion_percent: number | null;
+  /** Each day from week_start through counted_through. */
+  days: DayCompletion[];
+}

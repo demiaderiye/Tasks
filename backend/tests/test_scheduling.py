@@ -1,6 +1,5 @@
 """Schedule versions, virtual occurrences and schedule conversion (against PostgreSQL)."""
 
-from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 
 import pytest
@@ -11,35 +10,23 @@ from apps.tasks.completion import CompletionRequest, complete_occurrence
 from apps.tasks.models import Task, TaskCompletion, TaskSchedule
 from apps.tasks.occurrences import occurrences_between
 from apps.tasks.scheduling import compute_due_at, local_today, timeline_for
-from apps.tasks.services import TaskInput, recurrence_input_from_schedule, update_task
+from apps.tasks.services import update_task
 from tests.conftest import NOW, TODAY
-from tests.factories import BASE_TASK_INPUT, daily, make_task, occurrence_key, weekly
+from tests.factories import (
+    complete,
+    daily,
+    fresh,
+    make_task,
+    occurrence_key,
+    task_input_for,
+    weekly,
+)
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("frozen_time")]
 
 
-def fresh(task: Task) -> Task:
-    return Task.objects.prefetch_related("schedules").get(pk=task.pk)
-
-
 def dates(task: Task, first: date, last: date) -> list[date]:
     return [i.scheduled_for for i in timeline_for(fresh(task)).instances_between(first, last)]
-
-
-def task_input_for(task: Task, **overrides: object) -> TaskInput:
-    current = fresh(task).current_schedule
-    base = replace(
-        BASE_TASK_INPUT,
-        title=task.title,
-        due_date=current.due_date,
-        due_time=current.due_time,
-        recurrence=recurrence_input_from_schedule(current),
-    )
-    return replace(base, **overrides)
-
-
-def complete(user, task, day=None, **kwargs):
-    return complete_occurrence(user, CompletionRequest(occurrence_key(task, day), **kwargs))
 
 
 class TestVirtualOccurrences:

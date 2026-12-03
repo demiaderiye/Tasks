@@ -1,0 +1,116 @@
+import { StyleSheet, Text, View } from 'react-native';
+
+import type { WeeklyCompletion } from '@/api/types';
+import { ProgressBar } from '@/components/ProgressBar';
+import { borderWidths, colors, fontSizes, fontWeights, radius, spacing } from '@/constants/theme';
+import { formatDisplayDate } from '@/lib/dates';
+
+import {
+  describeWeeklyCompletion,
+  describeWeeklyCounts,
+  weekSlots,
+  type WeekDaySlot,
+} from './format';
+
+const BAR_HEIGHT = 32;
+
+interface WeeklyCompletionCardProps {
+  summary: WeeklyCompletion;
+  /** When the shown copy was fetched, if it is an offline copy. */
+  offlineSince?: string | null;
+  /** Local changes not yet on the server, so not counted yet. */
+  pendingChanges?: number;
+}
+
+/**
+ * The week's completion rate as the server computed it (not a streak: a missed day lowers
+ * the rate a little instead of resetting anything).
+ */
+export function WeeklyCompletionCard({
+  summary,
+  offlineSince = null,
+  pendingChanges = 0,
+}: WeeklyCompletionCardProps) {
+  const headline = describeWeeklyCompletion(summary);
+  const counts = describeWeeklyCounts(summary);
+  return (
+    <View style={styles.card}>
+      <Text style={styles.title}>Week of {formatDisplayDate(summary.week_start)}</Text>
+      <Text style={styles.value}>{headline}</Text>
+      {summary.completion_percent !== null ? (
+        // The server's (rounded-down) percent, so the bar and the text always agree.
+        <ProgressBar
+          ratio={summary.completion_percent / 100}
+          accessibilityLabel="Weekly completion"
+        />
+      ) : null}
+      <Text style={styles.muted}>{counts}</Text>
+      <View style={styles.days}>
+        {weekSlots(summary).map((slot) => (
+          <DayBar key={slot.date} slot={slot} />
+        ))}
+      </View>
+      {offlineSince ? (
+        <Text style={styles.muted}>Offline · from {new Date(offlineSince).toLocaleString()}</Text>
+      ) : null}
+      {pendingChanges > 0 ? (
+        <Text style={styles.muted}>Changes waiting to sync are not counted yet.</Text>
+      ) : null}
+    </View>
+  );
+}
+
+function DayBar({ slot }: { slot: WeekDaySlot }) {
+  const notCounted = slot.scheduled === null;
+  const ratio = slot.scheduled ? slot.completed / slot.scheduled : 0;
+  return (
+    <View
+      style={styles.day}
+      accessible
+      accessibilityLabel={
+        notCounted
+          ? `${slot.label}: not due yet`
+          : `${slot.label}: ${slot.completed} of ${slot.scheduled} done`
+      }
+    >
+      <View style={[styles.track, notCounted && styles.trackFuture]}>
+        <View style={[styles.fill, { height: `${Math.round(ratio * 100)}%` }]} />
+      </View>
+      <Text style={[styles.dayLabel, notCounted && styles.dayLabelFuture]}>
+        {slot.label.charAt(0)}
+      </Text>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  card: {
+    backgroundColor: colors.surface,
+    borderWidth: borderWidths.thin,
+    borderColor: colors.border,
+    borderRadius: radius.lg,
+    padding: spacing.md,
+    gap: spacing.xs,
+  },
+  title: { color: colors.textMuted, fontWeight: fontWeights.semibold, fontSize: fontSizes.sm },
+  value: { color: colors.text, fontWeight: fontWeights.bold, fontSize: fontSizes.xxl },
+  muted: { color: colors.textMuted, fontSize: fontSizes.sm },
+  days: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.xs },
+  day: { flex: 1, alignItems: 'center', gap: spacing.xxs },
+  track: {
+    width: '100%',
+    height: BAR_HEIGHT,
+    borderRadius: radius.md,
+    backgroundColor: colors.chip,
+    justifyContent: 'flex-end',
+    overflow: 'hidden',
+  },
+  trackFuture: {
+    backgroundColor: colors.surface,
+    borderWidth: borderWidths.thin,
+    borderColor: colors.border,
+  },
+  fill: { width: '100%', backgroundColor: colors.success },
+  dayLabel: { color: colors.text, fontSize: fontSizes.xs },
+  dayLabelFuture: { color: colors.textMuted },
+});

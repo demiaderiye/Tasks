@@ -23,7 +23,7 @@ from zoneinfo import ZoneInfo
 from apps.accounts.models import User
 from apps.tasks.config import STREAK_LOOKBACK_DAYS
 from apps.tasks.models import StreakKind, StreakRecord, Task
-from apps.tasks.occurrences import VirtualOccurrence, occurrences_between
+from apps.tasks.occurrences import VirtualOccurrence, scheduled_occurrences
 from apps.tasks.scheduling import user_today
 from apps.tasks.selectors import owned_tasks
 from apps.tasks.streak_rules import (
@@ -96,7 +96,7 @@ def streak_summary(user: User) -> StreakSummary:
 
 def _lookback_occurrences(tasks: Sequence[Task], today: date) -> list[VirtualOccurrence]:
     first = today - timedelta(days=STREAK_LOOKBACK_DAYS)
-    return [o for o in occurrences_between(tasks, first, today, today) if o.scheduled_for]
+    return scheduled_occurrences(tasks, first, today, today)
 
 
 def _task_outcomes(
@@ -115,20 +115,13 @@ def _day_outcomes(occurrences: Sequence[VirtualOccurrence], user: User) -> list[
     done: dict[date, int] = defaultdict(int)
     for occurrence in occurrences:
         day = occurrence.scheduled_for
-        if day is None or not _counts_on(occurrence.task, day, zone):
+        if day is None or not occurrence.in_day_plan(zone):
             continue
         required[day] += 1
         completion = occurrence.completion
         if completion is not None and completion.completed_at.astimezone(zone).date() <= day:
             done[day] += 1
     return [DayOutcome(day, count, done[day]) for day, count in required.items()]
-
-
-def _counts_on(task: Task, day: date, zone: ZoneInfo) -> bool:
-    if task.is_active:
-        return True
-    # Archived that day or later: it was still part of that day's plan.
-    return task.archived_at is not None and task.archived_at.astimezone(zone).date() >= day
 
 
 def _status(current: int, recorded_longest: int) -> StreakStatus:

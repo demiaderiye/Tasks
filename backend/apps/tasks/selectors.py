@@ -5,13 +5,17 @@ access cannot happen by forgetting a filter at the call site. Occurrence reads l
 ``apps.tasks.occurrences`` (they are computed, not queried).
 """
 
+from dataclasses import dataclass
 from datetime import date
+from typing import assert_never
+from uuid import UUID
 
 from django.db.models import Exists, OuterRef, QuerySet
 
 from apps.accounts.models import User
+from apps.tasks.filters import OccurrenceStatus
 from apps.tasks.models import Task, TaskCategory, TaskCompletion, TaskSchedule
-from apps.tasks.occurrences import VirtualOccurrence, occurrences_between, overdue_occurrences
+from apps.tasks.occurrences import VirtualOccurrence, overdue_occurrences, scheduled_occurrences
 from apps.tasks.timeline import ScheduleKind
 
 
@@ -51,15 +55,58 @@ def today_occurrences(
 ) -> tuple[list[VirtualOccurrence], list[VirtualOccurrence]]:
     """``(due_today, overdue)`` occurrences of the user's active tasks."""
     tasks = list(owned_tasks(user).filter(is_active=True))
-    due_today = [
-        occurrence
-        for occurrence in occurrences_between(tasks, today, today, today)
-        if occurrence.scheduled_for == today
-    ]
+    due_today = scheduled_occurrences(tasks, today, today, today)
     overdue = overdue_occurrences(tasks, today)
     due_today.sort(key=_display_order)
     overdue.sort(key=lambda occurrence: (occurrence.scheduled_for, occurrence.task.priority))
     return due_today, overdue
+
+
+@dataclass(frozen=True)
+class UpcomingQuery:
+    """A validated Upcoming request: local dates ``[first, last]`` plus the task list's
+    filters (same names and meanings as ``TaskFilter``)."""
+
+    first: date
+    last: date
+    category: UUID | None = None
+    priority: int | None = None
+    recurring: bool | None = None
+    status: OccurrenceStatus = OccurrenceStatus.OPEN
+
+
+def upcoming_occurrences(user: User, query: UpcomingQuery, today: date) -> list[VirtualOccurrence]:
+    """Scheduled occurrences of the user's active tasks in the query's range, by date and
+    then in Today's order. Overdue ones never appear: ranges start today at the earliest
+    (enforced by ``UpcomingQuerySerializer``)."""
+    tasks = owned_tasks(user).filter(is_active=True)
+    if query.category is not None:
+        tasks = tasks.filter(category_id=query.category)
+    if query.priority is not None:
+        tasks = tasks.filter(priority=query.priority)
+    found = [
+        occurrence
+        for occurrence in scheduled_occurrences(list(tasks), query.first, query.last, today)
+        # Per occurrence, not per task: a future instance always comes from the current
+        # schedule version, but an instance on a revision day may still be the old kind.
+        if (query.recurring is None or occurrence.instance.is_recurring == query.recurring)
+        and _has_status(occurrence, query.status)
+    ]
+    return sorted(
+        found, key=lambda occurrence: (occurrence.scheduled_for, *_display_order(occurrence))
+    )
+
+
+def _has_status(occurrence: VirtualOccurrence, status: OccurrenceStatus) -> bool:
+    match status:
+        case OccurrenceStatus.OPEN:
+            return occurrence.completion is None
+        case OccurrenceStatus.COMPLETED:
+            return occurrence.completion is not None
+        case OccurrenceStatus.ALL:
+            return True
+        case _:
+            assert_never(status)
 
 
 def task_completion_history(task: Task) -> QuerySet[TaskCompletion]:

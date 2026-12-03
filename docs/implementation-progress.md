@@ -77,6 +77,51 @@ paths; only `occurrence_id` and the path description changed), no missing migrat
 client definitions current. Mobile **68 tests pass**, tsc/ESLint/Prettier clean (no
 mobile behavior change; the SQLite migration history is unchanged).
 
+## Phase 2: Upcoming and the weekly completion rate (2026-12-02, branch `feat/upcoming-and-weekly-progress`)
+
+PR #3 was squash-merged as `6cc440d` first; CI passed on `main`. Design: docs/architecture.md
+§3b; contracts: docs/api-design.md ("Upcoming", "Weekly completion rate").
+
+| # | Increment | Status | Verification |
+|---|---|---|---|
+| 1 | Audit: Today, streaks and the sync feed each filtered `occurrences_between` for dated, in-plan occurrences on their own | Done | — |
+| 2 | Shared retrieval: `scheduled_occurrences` (dated occurrences in a range) and `VirtualOccurrence.in_day_plan` (the archive rule) used by Today, Upcoming, streaks and the weekly rate; streak code keeps its behavior | Done | Existing streak and Today tests unchanged and passing |
+| 3 | `GET /occurrences/upcoming/` (tomorrow → +7 days by default; at most the 30-day sync horizon; category, priority, one-time/recurring, open/completed/all; paginated) | Done | `test_upcoming.py` (41) |
+| 4 | `GET /weekly-completion/` (Monday weeks, current week counted through today, past weeks in full, `null` percent with nothing scheduled, daily breakdown; no tables) | Done | `test_weekly_completion.py` (29) |
+| 5 | Mobile Upcoming tab: reads the synced SQLite window (works offline), grouped by date, range presets and a custom range, filters with reset, empty/error states, opens task details | Done | `upcoming.test.ts`, `taskRepository.test.ts`, `UpcomingControls.test.tsx`; emulator |
+| 6 | Today: "N remaining" and the weekly card (7 day bars, no chart library), cached offline via `jsonCache`, "not counted yet" note with pending changes; server-computed queries refetch after every sync | Done | `format.test.ts`, `WeeklyCompletionCard.test.tsx`, `ProgressSummary.test.tsx`, `jsonCache.test.ts`, `queryKeys.test.ts`; emulator |
+| 7 | Docs: architecture §3b, API, data model, CLAUDE.md, manual testing | Done | — |
+
+Results (2026-12-02): backend **314 tests pass** (244 before), ruff/format/mypy strict
+clean, OpenAPI valid (20 paths: `/occurrences/upcoming/`, `/weekly-completion/` added;
+`TodayOccurrence` renamed `OccurrenceWithTask`, same shape), no migrations, client
+definitions current (`OCCURRENCE_WINDOW_DAYS`, `UPCOMING_DEFAULT_DAYS` added). Mobile
+**106 tests pass** (68 before), tsc/ESLint/Prettier clean; no SQLite schema change.
+
+Query counts are constant in the number of tasks (pinned by tests): Upcoming 3, weekly
+rate 3. With 150 tasks on the test database: Upcoming over 30 days 87 ms (1,950
+occurrences), weekly rate 50 ms.
+
+Android emulator (development build, local API on 8001):
+- Today: "1 / 2 done today · 1 remaining · 1 overdue"; weekly card "50% completed, 2 of
+  4", bars for Mon–Wed and outlined future days.
+- Upcoming: "Next 7 days" grouped by date, higher priority first; "Next 30 days" with
+  the Work category shows only the two Work tasks; "Reset filters" appears only with
+  active filters; tapping a row opens task details.
+- Completing a future one-time task early: it leaves the open list and shows under
+  "Completed early" as Done; the server has the completion.
+- Airplane mode: Upcoming still lists local occurrences. Completing Gym offline gives
+  "2 / 2 done today, 0 remaining", the weekly card keeps the cached 50% with "Changes
+  waiting to sync are not counted yet." Reconnecting: auto-sync applied the completion,
+  the card refreshed to 75% (3 of 4) without the note, and the daily streak became 1.
+- Not exercised on the device: the custom-range date pickers (unit-tested only).
+
+Known limitations: offline, Upcoming reaches only the end of the last synced window; a
+past week's rate still changes when a late completion or a reopen happens; a day with
+nothing scheduled and a day with 0 of N done draw the same empty bar (their
+accessibility labels differ); the Today API orders lower priority first while the app
+orders higher first (pre-existing).
+
 ## RPG history (before 2026-12-02)
 
 Phases 2–3 of the original project (characters, XP and levels, attributes, skills, gold
@@ -211,8 +256,6 @@ stale "busy" description after loading ended.
   because of long paths; see docs/development.md.
 - Not exercised on a device: a physical Android phone, TalkBack end-to-end, the date/time
   pickers, a sync conflict (`stale_update`) from two devices, release (non-debug) builds.
-- GitHub Actions workflows have not run yet: no run started after the first push to
-  `demiaderiye/Tasks` (2026-12-02); see docs/standalone-split.md §6.
 - iOS was not built or run (Windows host).
 - Category management is online-only; tasks created offline can only use already-synced
   categories.
@@ -228,9 +271,8 @@ stale "busy" description after loading ended.
 
 1. Exercise the remaining device gaps using the **Untested** items in
    docs/manual-testing.md.
-2. Get both CI workflows to run and pass on `demiaderiye/Tasks`
-   (docs/standalone-split.md §6).
-3. Choose the real application ID before any store release (docs/standalone-split.md §3).
-4. Investigate the one-off startup sync notice (token-refresh race suspected).
-5. Productivity enhancements considered but not built: an "Upcoming" list on Today and a
-   weekly completion rate (neither has an existing query or data model).
+2. Choose the real application ID before any store release (docs/standalone-split.md §3).
+3. Investigate the one-off startup sync notice (token-refresh race suspected).
+4. Phase 2 follow-ups: compact the Upcoming controls (they take much of the screen),
+   distinguish "nothing scheduled" from "none done" in the day bars, and align the Today
+   API's priority order with the app's.

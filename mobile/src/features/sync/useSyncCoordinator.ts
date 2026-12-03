@@ -6,7 +6,7 @@ import { AppState } from 'react-native';
 
 import { NetworkError, userFacingMessage } from '@/api/errors';
 import { refreshReminders } from '@/features/reminders/reminderScheduler';
-import { LOCAL_QUERY_KEY, queryKeys } from '@/features/tasks/queryKeys';
+import { LOCAL_QUERY_KEY, SERVER_COMPUTED_QUERY_KEY } from '@/features/tasks/queryKeys';
 import { getMeta } from '@/storage/database';
 
 import { countPendingOperations, resetInFlight } from './outboxRepository';
@@ -35,8 +35,9 @@ export function useSyncCoordinator(): void {
           isOffline: false,
           notices: [...useSyncStore.getState().notices, ...notices],
         });
-        // Synced completions (this device's or another's) change the server-computed streaks.
-        await queryClient.invalidateQueries({ queryKey: queryKeys.streaks() });
+        // Synced completions (this device's or another's) change the server-computed values
+        // (streaks, weekly completion rate).
+        await queryClient.invalidateQueries({ queryKey: [SERVER_COMPUTED_QUERY_KEY] });
       } catch (error) {
         if (!(error instanceof NetworkError)) {
           store.update({

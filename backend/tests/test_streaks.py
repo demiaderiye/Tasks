@@ -6,12 +6,12 @@ from datetime import UTC, date, datetime, time, timedelta
 import pytest
 from django.urls import reverse
 
-from apps.tasks.completion import CompletionRequest, complete_occurrence, reopen_occurrence
+from apps.tasks.completion import reopen_occurrence
 from apps.tasks.models import StreakKind, StreakRecord, Task
 from apps.tasks.services import recurrence_input_from_schedule, set_task_archived, update_task
 from apps.tasks.streaks import streak_summary
 from tests.conftest import NOW, TODAY
-from tests.factories import BASE_TASK_INPUT, daily, make_task, occurrence_key, weekly
+from tests.factories import BASE_TASK_INPUT, complete, daily, make_task, occurrence_key, weekly
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("frozen_time")]
 
@@ -25,11 +25,6 @@ def at(frozen_time):
         return TODAY + timedelta(days=offset)
 
     return move
-
-
-def complete(user, task, day, completed_at=None):
-    request = CompletionRequest(occurrence_key(task, day), completed_at=completed_at)
-    return complete_occurrence(user, request)
 
 
 def task_streak(user, task):

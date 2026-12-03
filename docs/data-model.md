@@ -52,6 +52,8 @@ an archived task still counted for.
 - **Derived, not stored:** occurrences are computed from schedule versions; completion
   state comes from `TaskCompletion` (single source of truth). A task completed 120 times
   stores one task, its schedule versions and 120 completions, nothing for future dates.
+  Upcoming lists and the weekly completion rate are computed the same way; no table holds
+  them.
 - **Self-describing history:** each completion stores its key, date and schedule
   version, so history never depends on recomputing a current rule.
 - **Deliberate denormalization:** each schedule version copies the user's timezone when

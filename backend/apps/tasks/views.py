@@ -2,7 +2,7 @@ from typing import Any
 
 from django.db.models import QuerySet
 from drf_spectacular.utils import OpenApiParameter, extend_schema
-from rest_framework import mixins, status, viewsets
+from rest_framework import mixins, serializers, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound
 from rest_framework.request import Request
@@ -23,6 +23,7 @@ from apps.tasks.selectors import (
     task_completion_history,
     tasks_with_completion_flag,
     today_occurrences,
+    upcoming_occurrences,
 )
 from apps.tasks.serializers import (
     CategorySerializer,
@@ -30,13 +31,18 @@ from apps.tasks.serializers import (
     CompletionResponseSerializer,
     CompletionSerializer,
     OccurrenceSerializer,
+    OccurrenceWithTaskSerializer,
     ReopenResponseSerializer,
     StreakSummarySerializer,
     TaskSerializer,
     TodaySerializer,
+    UpcomingQuerySerializer,
+    WeeklyCompletionQuerySerializer,
+    WeeklyCompletionSerializer,
 )
 from apps.tasks.services import create_task, delete_category, set_task_archived, update_task
 from apps.tasks.streaks import streak_summary
+from apps.tasks.weekly_completion import weekly_completion
 
 UUID_PATTERN = "[0-9a-fA-F-]{36}"
 OCCURRENCE_ID_PARAMETER = OpenApiParameter(
@@ -143,6 +149,8 @@ class OccurrenceViewSet(viewsets.ViewSet):
     # No lookup_value_regex: the router's default pattern lets every ID reach
     # OccurrenceKey.parse, the single validator, so a malformed one (e.g. a bare
     # pre-virtual occurrence UUID) gets a 400 invalid_occurrence_key envelope, not a 404.
+    # Declared (a plain ViewSet has none) so the schema shows Upcoming as paginated.
+    pagination_class = StandardPagination
 
     def _context(self, request: Request) -> dict[str, Any]:
         return {"request": request, "today": user_today(authenticated_user(request))}
@@ -177,6 +185,26 @@ class OccurrenceViewSet(viewsets.ViewSet):
             },
         }
         return Response(TodaySerializer(body, context=context).data)
+
+    @extend_schema(
+        parameters=[UpcomingQuerySerializer], responses=OccurrenceWithTaskSerializer(many=True)
+    )
+    @action(detail=False, methods=["get"])
+    def upcoming(self, request: Request) -> Response:
+        context = self._context(request)
+        params = UpcomingQuerySerializer(data=request.query_params, context=context)
+        params.is_valid(raise_exception=True)
+        occurrences = upcoming_occurrences(
+            authenticated_user(request), params.to_query(), context["today"]
+        )
+        paginator = self.pagination_class()
+        page = paginator.paginate_queryset(occurrences, request, view=self) or []
+        # ListSerializer is what many=True builds; spelled out because the stubs type a
+        # serializer's instance as a single object.
+        listed = serializers.ListSerializer(
+            page, child=OccurrenceWithTaskSerializer(), context=context
+        )
+        return paginator.get_paginated_response(listed.data)
 
     @extend_schema(
         parameters=[OCCURRENCE_ID_PARAMETER],
@@ -217,3 +245,20 @@ class StreaksView(APIView):
     def get(self, request: Request) -> Response:
         summary = streak_summary(authenticated_user(request))
         return Response(StreakSummarySerializer(summary).data)
+
+
+class WeeklyCompletionView(APIView):
+    """Share of a week's scheduled occurrences completed (computed on read; rules in
+    apps/tasks/weekly_completion.py)."""
+
+    @extend_schema(
+        parameters=[WeeklyCompletionQuerySerializer], responses=WeeklyCompletionSerializer
+    )
+    def get(self, request: Request) -> Response:
+        user = authenticated_user(request)
+        params = WeeklyCompletionQuerySerializer(
+            data=request.query_params, context={"today": user_today(user)}
+        )
+        params.is_valid(raise_exception=True)
+        summary = weekly_completion(user, params.validated_data.get("week_of"))
+        return Response(WeeklyCompletionSerializer(summary).data)

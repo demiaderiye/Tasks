@@ -19,6 +19,8 @@ export function ProgressBar({
   const percent = Math.round(Math.min(1, Math.max(0, ratio)) * 100);
   return (
     <View
+      // An accessibility element of its own, so screen readers announce the value.
+      accessible
       accessibilityRole="progressbar"
       accessibilityLabel={accessibilityLabel}
       accessibilityValue={{ min: 0, max: 100, now: percent }}

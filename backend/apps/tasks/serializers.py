@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from datetime import date, timedelta
 from typing import Any
 
 from django.db.models import QuerySet
@@ -8,16 +9,18 @@ from rest_framework import serializers
 from apps.accounts.models import User
 from apps.accounts.request_user import authenticated_user
 from apps.tasks import config
+from apps.tasks.filters import OccurrenceStatus
 from apps.tasks.models import Task, TaskCategory, TaskCompletion, TaskPriority, TaskSchedule
 from apps.tasks.occurrence_state import OccurrenceState
 from apps.tasks.occurrences import VirtualOccurrence
 from apps.tasks.recurrence import Frequency
-from apps.tasks.selectors import owned_categories
+from apps.tasks.selectors import UpcomingQuery, owned_categories
 from apps.tasks.services import (
     RecurrenceInput,
     TaskInput,
     recurrence_input_from_schedule,
 )
+from apps.tasks.weekly_completion import earliest_week_start, week_start_of
 
 
 def _context_user(serializer: serializers.Field[Any, Any, Any, Any]) -> User:
@@ -270,7 +273,7 @@ class OccurrenceSerializer(serializers.Serializer[VirtualOccurrence]):
     """A virtual occurrence. Requires ``today`` in context for its derived ``state``."""
 
     id = serializers.CharField(help_text="Stable occurrence key: <task id>:<date | undated:n>.")
-    # Declared as a generic Field: TodayOccurrenceSerializer nests the task summary here.
+    # Declared as a generic Field: OccurrenceWithTaskSerializer nests the task summary.
     task: serializers.Field[Any, Any, Any, Any] = serializers.UUIDField(source="task.id")
     scheduled_for = serializers.DateField(allow_null=True)
     due_at = serializers.DateTimeField(allow_null=True)
@@ -290,7 +293,10 @@ class OccurrenceSerializer(serializers.Serializer[VirtualOccurrence]):
         return occurrence.state(self.context["today"])
 
 
-class TodayOccurrenceSerializer(OccurrenceSerializer):
+class OccurrenceWithTaskSerializer(OccurrenceSerializer):
+    """An occurrence with its task's title, category, priority and difficulty, so a list
+    (Today, Upcoming) needs no per-row task lookups."""
+
     task = TaskSummarySerializer(read_only=True)
 
 
@@ -302,9 +308,74 @@ class TodaySummarySerializer(serializers.Serializer[None]):
 
 class TodaySerializer(serializers.Serializer[dict[str, Any]]):
     date = serializers.DateField()
-    due_today = TodayOccurrenceSerializer(many=True)
-    overdue = TodayOccurrenceSerializer(many=True)
+    due_today = OccurrenceWithTaskSerializer(many=True)
+    overdue = OccurrenceWithTaskSerializer(many=True)
     summary = TodaySummarySerializer()
+
+
+class UpcomingQuerySerializer(serializers.Serializer[None]):
+    """Upcoming's query parameters. Needs ``today`` (the user's local date) in context.
+
+    Dates are user-local and inclusive. The range starts today at the earliest (earlier
+    dates are overdue or history, which Today and task history show) and ends at the sync
+    window's horizon, so the API never lists a date that devices cannot show offline.
+    """
+
+    start = serializers.DateField(
+        required=False, help_text="First local date (default: tomorrow; today at the earliest)."
+    )
+    end = serializers.DateField(
+        required=False,
+        help_text=(
+            f"Last local date, inclusive (default: {config.UPCOMING_DEFAULT_DAYS} days from "
+            f"start; at most {config.OCCURRENCE_WINDOW_DAYS} days from today)."
+        ),
+    )
+    category = serializers.UUIDField(required=False)
+    priority = serializers.ChoiceField(choices=TaskPriority.choices, required=False)
+    recurring = serializers.BooleanField(
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text="true: recurring occurrences only; false: one-time only; omitted: both.",
+    )
+    status = serializers.ChoiceField(
+        choices=OccurrenceStatus.choices,
+        default=OccurrenceStatus.OPEN,
+        help_text="open (default): not completed; completed: completed early; all.",
+    )
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        today = self.context["today"]
+        horizon = today + timedelta(days=config.OCCURRENCE_WINDOW_DAYS)
+        first = attrs.get("start") or today + timedelta(days=1)
+        last = attrs.get("end") or min(
+            first + timedelta(days=config.UPCOMING_DEFAULT_DAYS - 1), horizon
+        )
+        errors: dict[str, str] = {}
+        if first < today:
+            errors["start"] = "Upcoming starts today at the earliest."
+        if last > horizon:
+            errors["end"] = (
+                f"Upcoming reaches at most {config.OCCURRENCE_WINDOW_DAYS} days ahead "
+                f"({horizon.isoformat()})."
+            )
+        if not errors and first > last:
+            errors["end"] = "Must be on or after start."
+        if errors:
+            raise serializers.ValidationError(errors)
+        return {**attrs, "start": first, "end": last}
+
+    def to_query(self) -> UpcomingQuery:
+        attrs = self.validated_data
+        return UpcomingQuery(
+            first=attrs["start"],
+            last=attrs["end"],
+            category=attrs.get("category"),
+            priority=attrs.get("priority"),
+            recurring=attrs["recurring"],
+            status=OccurrenceStatus(attrs["status"]),
+        )
 
 
 class CompletionSerializer(serializers.ModelSerializer[TaskCompletion]):
@@ -361,3 +432,45 @@ class TaskStreakSerializer(serializers.Serializer[Any]):
 class StreakSummarySerializer(serializers.Serializer[Any]):
     daily = StreakStatusSerializer()
     tasks = TaskStreakSerializer(many=True)
+
+
+class WeeklyCompletionQuerySerializer(serializers.Serializer[None]):
+    """Needs ``today`` (the user's local date) in context."""
+
+    week_of = serializers.DateField(
+        required=False,
+        help_text=(
+            "Any local date in the week (default: today). Weeks start on Monday; at most "
+            f"{config.WEEKLY_COMPLETION_MAX_WEEKS_BACK} weeks back, never a future week."
+        ),
+    )
+
+    def validate_week_of(self, value: date) -> date:
+        today = self.context["today"]
+        if week_start_of(value) > today:
+            raise serializers.ValidationError("This week has not started yet.")
+        if week_start_of(value) < earliest_week_start(today):
+            raise serializers.ValidationError(
+                f"At most {config.WEEKLY_COMPLETION_MAX_WEEKS_BACK} weeks back."
+            )
+        return value
+
+
+class DayCompletionSerializer(serializers.Serializer[Any]):
+    date = serializers.DateField(source="day")
+    scheduled = serializers.IntegerField()
+    completed = serializers.IntegerField()
+
+
+class WeeklyCompletionSerializer(serializers.Serializer[Any]):
+    week_start = serializers.DateField()
+    week_end = serializers.DateField()
+    counted_through = serializers.DateField(
+        help_text="Last day counted: today in the current week (later days are not due yet)."
+    )
+    scheduled = serializers.IntegerField(help_text="Eligible scheduled occurrences.")
+    completed = serializers.IntegerField(help_text="Of those, currently completed.")
+    completion_percent = serializers.IntegerField(
+        allow_null=True, help_text="Rounded down; null when nothing was scheduled."
+    )
+    days = DayCompletionSerializer(many=True, help_text="Each day through counted_through.")

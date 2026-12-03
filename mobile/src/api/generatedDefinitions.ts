@@ -25,6 +25,12 @@ export const REMINDER_REPEAT_INTERVAL_MAX_MINUTES = 240;
 /** From backend apps/tasks/config.py. */
 export const MAX_REMINDER_REPEATS = 12;
 
+/** From backend apps/tasks/config.py. */
+export const OCCURRENCE_WINDOW_DAYS = 30;
+
+/** From backend apps/tasks/config.py. */
+export const UPCOMING_DEFAULT_DAYS = 7;
+
 /** From backend apps/tasks/recurrence.py. */
 export const FREQUENCIES = ['daily', 'weekly', 'monthly'] as const;
 

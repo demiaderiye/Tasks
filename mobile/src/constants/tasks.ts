@@ -6,12 +6,14 @@ import type { Frequency, Priority } from '@/api/types';
 export {
   MAX_RECURRENCE_INTERVAL,
   MAX_REMINDER_REPEATS,
+  OCCURRENCE_WINDOW_DAYS,
   REMINDER_REPEAT_INTERVAL_MAX_MINUTES,
   REMINDER_REPEAT_INTERVAL_MIN_MINUTES,
   TASK_DIFFICULTY_DEFAULT,
   TASK_DIFFICULTY_MAX,
   TASK_DIFFICULTY_MIN,
   TASK_TITLE_MAX_LENGTH,
+  UPCOMING_DEFAULT_DAYS,
 } from '@/api/generatedDefinitions';
 
 /** Repeat intervals offered in the task form (all within the backend's 5–240 bounds). */

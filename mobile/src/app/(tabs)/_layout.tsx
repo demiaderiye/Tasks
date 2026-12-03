@@ -30,6 +30,10 @@ export default function TabsLayout() {
         options={{ title: 'Today', tabBarIcon: tabIcon('sunny-outline') }}
       />
       <Tabs.Screen
+        name="upcoming"
+        options={{ title: 'Upcoming', tabBarIcon: tabIcon('calendar-outline') }}
+      />
+      <Tabs.Screen
         name="tasks"
         options={{ title: 'All tasks', tabBarIcon: tabIcon('list-outline') }}
       />

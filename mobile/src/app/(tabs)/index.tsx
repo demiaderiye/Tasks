@@ -6,6 +6,8 @@ import { EmptyState, ErrorMessage, LoadingState } from '@/components/StatusViews
 import { Screen } from '@/components/Screen';
 import { colors, spacing, typography } from '@/constants/theme';
 import { useCategoryColors } from '@/features/categories/hooks';
+import { useWeeklyCompletion } from '@/features/progress/hooks';
+import { WeeklyCompletionCard } from '@/features/progress/WeeklyCompletionCard';
 import { DailyStreakCard } from '@/features/streaks/StreakCard';
 import { useStreaks } from '@/features/streaks/hooks';
 import { SyncStatusBanner } from '@/features/sync/SyncStatusBanner';
@@ -22,7 +24,9 @@ export default function TodayScreen() {
   const toggle = useToggleOccurrence();
   const categoryColors = useCategoryColors();
   const isSyncing = useSyncStore((state) => state.isSyncing);
+  const pendingCount = useSyncStore((state) => state.pendingCount);
   const dailyStreak = useStreaks().data?.data.daily;
+  const weekly = useWeeklyCompletion();
 
   const renderEntry = (entry: OccurrenceEntry) => (
     <OccurrenceCard
@@ -51,6 +55,16 @@ export default function TodayScreen() {
             overdue={data.overdue.length}
           />
           {dailyStreak ? <DailyStreakCard status={dailyStreak} /> : null}
+          {weekly.data ? (
+            <WeeklyCompletionCard
+              summary={weekly.data.data}
+              offlineSince={weekly.data.fromCache ? weekly.data.fetchedAt : null}
+              pendingChanges={pendingCount}
+            />
+          ) : weekly.error ? (
+            // Never estimated locally: without a server answer there is no rate to show.
+            <Text style={styles.muted}>The weekly completion rate shows once you are online.</Text>
+          ) : null}
           {data.overdue.length > 0 ? <Text style={styles.section}>Overdue</Text> : null}
           {data.overdue.map(renderEntry)}
           <Text style={styles.section}>Today</Text>
@@ -69,4 +83,5 @@ export default function TodayScreen() {
 const styles = StyleSheet.create({
   date: { ...typography.title, color: colors.text },
   section: { ...typography.heading, color: colors.text, marginTop: spacing.sm },
+  muted: { color: colors.textMuted },
 });

@@ -33,11 +33,13 @@ Live OpenAPI schema: `GET /api/v1/schema/` · Swagger UI: `/api/v1/docs/`.
 | POST | `/tasks/{id}/archive/`, `/tasks/{id}/unarchive/` | Idempotent archive state changes. |
 | GET | `/tasks/{id}/history/` | Paginated completion history, including reopened completions. |
 | GET | `/occurrences/today/` | `{date, due_today[], overdue[], summary}` in the user's timezone. |
+| GET | `/occurrences/upcoming/` | Paginated future occurrences in a bounded local-date range, each with its task summary (below). |
 | GET | `/occurrences/{id}/` | One occurrence with derived `state`. |
 | POST | `/occurrences/{id}/complete/` | `{completed_at?}` → `{completion, occurrence}`: 201 created, or 200 if already completed. |
 | POST | `/occurrences/{id}/reopen/` | Reopen the active completion (no-op if open) → `{occurrence}`. |
 | POST | `/sync/` | Offline push + pull (below). |
 | GET | `/streaks/` | `{daily: {current, longest}, tasks: [{task_id, task_title, current, longest}]}` (active recurring tasks only). Computed on read. |
+| GET | `/weekly-completion/` | `?week_of=` (default: today) → the week's completion rate (below). Computed on read. |
 
 **Task list filters:** `search`, `category`, `priority`, `difficulty`, `recurring`,
 `status` = `open` | `completed` | `archived` | `all` (default: active tasks only).
@@ -107,6 +109,41 @@ listed tasks before upserting `occurrences`. Each
 result is `{operation_id, status: applied|conflict|rejected, entity, error, replayed}`.
 (Results stored by the RPG project may hold an extra `rewards` key; it is never returned.)
 At most 100 operations per request. Replayed operation IDs return the stored result.
+
+## Upcoming
+
+`GET /occurrences/upcoming/` lists scheduled occurrences of active tasks, each with
+`task: {id, title, category, priority, difficulty}` (the shape Today's lists use,
+`OccurrenceWithTask`), ordered by date and then Today's order, paginated like other lists.
+
+| Parameter | Meaning |
+|---|---|
+| `start`, `end` | Inclusive user-local dates. Default: tomorrow through 7 days ahead (`UPCOMING_DEFAULT_DAYS`); `end` alone defaults to 7 days from `start`. `start` ≥ today, `end` ≤ today + 30 (`OCCURRENCE_WINDOW_DAYS`, the devices' sync window), `start` ≤ `end`; otherwise `validation_error`. |
+| `category`, `priority`, `recurring` | As in the task list. `recurring=true` / `false` keeps recurring / one-time occurrences. A foreign category simply matches nothing. |
+| `status` | `open` (default): not completed; `completed`: completed ahead of the date (one-time tasks only); `all`. |
+
+Overdue and missed occurrences never appear (Today and task history show them). Undated
+one-time tasks are not scheduled on a day, so they are not listed. Presets map to ranges:
+Tomorrow = `start=end=tomorrow`, Next 7 days = the default, Next 30 days = `end=today+30`.
+
+## Weekly completion rate
+
+`GET /weekly-completion/?week_of=YYYY-MM-DD` (any date in the week; default today; Monday
+weeks; never a future week, at most 52 weeks back):
+
+```json
+{
+  "week_start": "2026-11-09", "week_end": "2026-11-15", "counted_through": "2026-11-12",
+  "scheduled": 6, "completed": 4, "completion_percent": 66,
+  "days": [{"date": "2026-11-09", "scheduled": 2, "completed": 2}, ...]
+}
+```
+
+`scheduled` counts each eligible occurrence once, through `counted_through` (today in the
+current week, so later days do not lower the rate); `completed` counts those with an
+active completion, including late ones. `completion_percent` is rounded down and is `null`
+when nothing was scheduled. `days` covers `week_start` … `counted_through`. Definition and
+limitations: docs/architecture.md §3b.
 
 ## Streaks
 

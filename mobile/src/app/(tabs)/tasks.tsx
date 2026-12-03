@@ -1,15 +1,15 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
 
-import { PRIORITIES, type Priority, type Uuid } from '@/api/types';
+import type { Priority, Uuid } from '@/api/types';
 import { Button } from '@/components/Button';
 import { ChoiceChips } from '@/components/ChoiceChips';
 import { EmptyState, ErrorMessage, LoadingState } from '@/components/StatusViews';
 import { Screen } from '@/components/Screen';
 import { TextField } from '@/components/TextField';
-import { PRIORITY_LABELS } from '@/constants/tasks';
 import { useCategories, useCategoryColors } from '@/features/categories/hooks';
 import { SyncStatusBanner } from '@/features/sync/SyncStatusBanner';
+import { TaskAttributeFilters } from '@/features/tasks/components/TaskAttributeFilters';
 import { TaskCard } from '@/features/tasks/components/TaskCard';
 import { describeSchedule } from '@/features/tasks/format';
 import { useTaskList } from '@/features/tasks/hooks';
@@ -21,11 +21,6 @@ const STATUS_OPTIONS: { value: TaskStatusFilter; label: string }[] = [
   { value: 'archived', label: 'Archived' },
 ];
 
-const PRIORITY_OPTIONS = [
-  { value: null, label: 'Any priority' },
-  ...PRIORITIES.map((value) => ({ value, label: PRIORITY_LABELS[value] })),
-];
-
 export default function AllTasksScreen() {
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState<TaskStatusFilter>('open');
@@ -34,11 +29,6 @@ export default function AllTasksScreen() {
   const categories = useCategories().data ?? [];
   const categoryColors = useCategoryColors();
   const { data, isLoading, error, refetch } = useTaskList({ search, status, priority, categoryId });
-
-  const categoryOptions = [
-    { value: null, label: 'All categories' },
-    ...categories.map((category) => ({ value: category.id, label: category.name })),
-  ];
 
   return (
     <Screen>
@@ -51,18 +41,13 @@ export default function AllTasksScreen() {
         autoCorrect={false}
       />
       <ChoiceChips options={STATUS_OPTIONS} isSelected={(v) => v === status} onPress={setStatus} />
-      <ChoiceChips
-        options={PRIORITY_OPTIONS}
-        isSelected={(v) => v === priority}
-        onPress={setPriority}
+      <TaskAttributeFilters
+        priority={priority}
+        categoryId={categoryId}
+        categories={categories}
+        onPriorityChange={setPriority}
+        onCategoryChange={setCategoryId}
       />
-      {categories.length > 0 ? (
-        <ChoiceChips
-          options={categoryOptions}
-          isSelected={(v) => v === categoryId}
-          onPress={setCategoryId}
-        />
-      ) : null}
 
       {isLoading ? <LoadingState /> : null}
       {error ? <ErrorMessage error={error} onRetry={() => void refetch()} /> : null}
