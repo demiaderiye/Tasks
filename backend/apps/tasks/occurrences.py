@@ -10,11 +10,10 @@ from datetime import date, datetime, timedelta
 from uuid import UUID
 
 from django.db.models import Q
-from rest_framework.exceptions import NotFound
 
-from apps.accounts.models import User
 from apps.tasks import config
-from apps.tasks.models import LegacyTaskOccurrence, Task, TaskCompletion
+from apps.tasks.exceptions import InvalidOccurrenceKeyError
+from apps.tasks.models import Task, TaskCompletion
 from apps.tasks.occurrence_state import OccurrenceFacts, OccurrenceState, resolve_state
 from apps.tasks.scheduling import compute_due_at, timeline_for
 from apps.tasks.timeline import Instance, ScheduleKind, TaskTimeline, parse_instance_key
@@ -31,10 +30,15 @@ class OccurrenceKey:
     @classmethod
     def parse(cls, raw: str) -> "OccurrenceKey":
         task_part, separator, instance = raw.partition(":")
-        if not separator:
-            raise ValueError(f"Not an occurrence key: {raw!r}")
-        parse_instance_key(instance)  # validates the instance part
-        return cls(UUID(task_part), instance)
+        if separator:
+            try:
+                parse_instance_key(instance)  # validates the instance part
+                return cls(UUID(task_part), instance)
+            except ValueError:
+                pass
+        raise InvalidOccurrenceKeyError(
+            "Expected an occurrence key: '<task id>:<YYYY-MM-DD>' or '<task id>:undated:<n>'."
+        )
 
     def __str__(self) -> str:
         return f"{self.task_id}:{self.instance}"
@@ -123,27 +127,6 @@ class CompletionIndex:
 
     def all(self) -> list[TaskCompletion]:
         return list(self._by_key.values())
-
-
-def resolve_occurrence_key(user: User, raw: str) -> OccurrenceKey:
-    """Accept a stable key, or an occurrence UUID from before virtual occurrences.
-
-    Old clients may still hold (and queue operations with) materialized occurrence IDs;
-    those rows are kept, so each maps to the key of the same (task, date) instance.
-    """
-    try:
-        return OccurrenceKey.parse(raw)
-    except ValueError:
-        pass
-    try:
-        legacy_id = UUID(raw)
-    except ValueError:
-        raise NotFound("Occurrence not found.") from None
-    legacy = LegacyTaskOccurrence.objects.filter(pk=legacy_id, task__user=user).first()
-    if legacy is None:
-        raise NotFound("Occurrence not found.")
-    instance = legacy.scheduled_for.isoformat() if legacy.scheduled_for else "undated:1"
-    return OccurrenceKey(legacy.task_id, instance)
 
 
 def load_completion_index(

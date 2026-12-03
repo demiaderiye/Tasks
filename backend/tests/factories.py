@@ -6,7 +6,7 @@ import factory
 from apps.accounts.models import User, UserSettings
 from apps.tasks.models import Task, TaskCategory, TaskPriority
 from apps.tasks.recurrence import Frequency
-from apps.tasks.services import ClientIdentifiers, RecurrenceInput, TaskInput, create_task
+from apps.tasks.services import RecurrenceInput, TaskInput, create_task
 
 TEST_PASSWORD = "correct-horse-battery-staple"
 
@@ -52,9 +52,9 @@ BASE_TASK_INPUT = TaskInput(
 )
 
 
-def make_task(user: User, client_ids: ClientIdentifiers | None = None, **overrides: object) -> Task:
-    """Create a task through the real service so occurrences are materialized."""
-    return create_task(user, replace(BASE_TASK_INPUT, **overrides), client_ids)
+def make_task(user: User, **overrides: object) -> Task:
+    """Create a task through the real service (first schedule version included)."""
+    return create_task(user, replace(BASE_TASK_INPUT, **overrides))
 
 
 def daily(start: date, **overrides: object) -> RecurrenceInput:

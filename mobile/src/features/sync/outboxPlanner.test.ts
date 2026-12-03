@@ -70,7 +70,7 @@ describe('planEnqueue', () => {
     const plan = planEnqueue([pending], {
       type: 'occurrence.reopen',
       entityId: OCCURRENCE,
-      payload: { occurrence_id: OCCURRENCE },
+      payload: { occurrence_key: OCCURRENCE },
     });
 
     expect(plan).toEqual({ kind: 'remove', seq: 7 });

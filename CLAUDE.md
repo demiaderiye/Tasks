@@ -3,7 +3,9 @@
 Mobile-first productivity app for planning and completing real-world tasks. Monorepo:
 `backend/` (Django + DRF + PostgreSQL) and `mobile/` (Expo + React Native + TypeScript).
 Split from the Task RPG project on 2026-12-02: the RPG layer (characters, rewards, items,
-art) was removed and streaks moved into the task domain (`docs/standalone-split.md`).
+art) was removed and streaks moved into the task domain (`docs/standalone-split.md`). The
+split is permanent: no RPG data is transferred, and the RPG repository and database are
+never modified from here.
 
 Resume context: read `docs/implementation-progress.md` first. Architecture, data model,
 API and setup live in `docs/`.
@@ -16,8 +18,8 @@ add what is specific to this project and take precedence where they differ.
 
 ### Domain vocabulary
 One name per concept: `Task`, `TaskSchedule` (a schedule version), occurrence (a
-*virtual* scheduled instance with a stable occurrence key; never stored),
-`TaskCompletion`, `TaskCategory`, `LegacyTaskOccurrence` (frozen pre-refactor rows),
+*virtual* scheduled instance identified only by its stable occurrence key
+`"<task id>:<YYYY-MM-DD | undated:n>"`; never stored), `TaskCompletion`, `TaskCategory`,
 `StreakRecord` (the longest run of one streak). Keep distinct: *task streak* (consecutive
 scheduled instances of one recurring task) vs *daily streak* (consecutive perfect days),
 and *current* streak (always computed) vs *longest* streak (stored, never lowered).

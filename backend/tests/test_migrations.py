@@ -6,6 +6,11 @@
   re-identified.
 - Retiring the RPG tables (tasks 0008) on a fresh database and on a copy of an RPG
   database (docs/standalone-split.md).
+- Retiring the legacy occurrence table (tasks 0009): an existing database keeps every
+  task, schedule version, completion, streak record and sync record.
+
+Assertions about a schema that later migrations removed use the historical models of
+that migration state, never the current ones.
 """
 
 import importlib
@@ -15,20 +20,13 @@ import pytest
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 
-from apps.accounts.models import User
-from apps.tasks.models import (
-    LegacyTaskOccurrence,
-    StreakKind,
-    StreakRecord,
-    Task,
-    TaskCompletion,
-    TaskSchedule,
-)
-from apps.tasks.occurrences import occurrence_for_key, resolve_occurrence_key
+from apps.tasks.models import StreakKind, StreakRecord, Task
+from apps.tasks.occurrences import OccurrenceKey, occurrence_for_key
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 CREATED = datetime(2026, 11, 1, 9, tzinfo=UTC)
+BEFORE_LEGACY_REMOVAL = "0008_retire_rpg_tables"
 backfill_module = importlib.import_module("apps.tasks.migrations.0004_backfill_schedules")
 
 
@@ -115,17 +113,19 @@ def _build_legacy_rows(apps):
 
 
 def test_forward_migration_preserves_every_completion(legacy_data):
-    migrate_to(latest())
+    apps = migrate_to(with_tasks_at(BEFORE_LEGACY_REMOVAL))
+    schedule_model = apps.get_model("tasks", "TaskSchedule")
+    completion_model = apps.get_model("tasks", "TaskCompletion")
     tasks = legacy_data["tasks"]
 
     # One schedule version per task, describing its current schedule.
-    bill_schedule = TaskSchedule.objects.get(task_id=tasks["one_time"])
+    bill_schedule = schedule_model.objects.get(task_id=tasks["one_time"])
     assert (bill_schedule.kind, bill_schedule.due_date, bill_schedule.due_time) == (
         "one_time",
         date(2026, 11, 10),
         time(9),
     )
-    run_schedule = TaskSchedule.objects.get(task_id=tasks["daily"])
+    run_schedule = schedule_model.objects.get(task_id=tasks["daily"])
     assert (run_schedule.kind, run_schedule.frequency, run_schedule.timezone) == (
         "recurring",
         "daily",
@@ -142,30 +142,31 @@ def test_forward_migration_preserves_every_completion(legacy_data):
         "someday_done": "undated:1",
     }
     for name, (pk, completed_at, reopened_at) in legacy_data["completions"].items():
-        completion = TaskCompletion.objects.get(pk=pk)
+        completion = completion_model.objects.get(pk=pk)
         assert completion.completed_at == completed_at
         assert completion.reopened_at == reopened_at
         assert completion.occurrence_key == expected_keys[name]
         assert completion.schedule.version == 1
         assert completion.legacy_occurrence_id is not None
-    assert TaskCompletion.objects.count() == 4
+    assert completion_model.objects.count() == 4
 
-    # Legacy rows kept for audit and old IDs.
-    assert LegacyTaskOccurrence.objects.count() == legacy_data["occurrence_count"]
+    # Until 0009, the materialized rows were kept (to resolve old clients' IDs).
+    legacy_model = apps.get_model("tasks", "LegacyTaskOccurrence")
+    assert legacy_model.objects.count() == legacy_data["occurrence_count"]
 
 
 def test_migrated_history_reads_through_virtual_occurrences(legacy_data):
     migrate_to(latest())
-    user = User.objects.get(pk=legacy_data["user_id"])
     daily = Task.objects.prefetch_related("schedules").get(pk=legacy_data["tasks"]["daily"])
 
-    # A queued operation from an old client still resolves to the same logical instance.
-    key = resolve_occurrence_key(user, str(legacy_data["legacy_ids"]["run2"]))
-    occurrence = occurrence_for_key(daily, key, today=date(2026, 11, 12))
+    # Completions keep their stable identity after the legacy rows are gone.
+    occurrence = occurrence_for_key(
+        daily, OccurrenceKey(daily.id, "2026-11-02"), today=date(2026, 11, 12)
+    )
 
-    assert str(key) == f"{daily.id}:2026-11-02"
     assert occurrence is not None
     assert occurrence.completion_id == legacy_data["completions"]["run_done"][0]
+    assert occurrence.completed_at == legacy_data["completions"]["run_done"][1]
 
 
 def test_backfill_is_idempotent(legacy_data):
@@ -273,3 +274,82 @@ def test_copied_rpg_database_keeps_longest_streaks_and_loses_rpg_tables(copied_r
     }
     for table in ("progression_character", "progression_streakrecord", "progression_rewardgrant"):
         assert not table_exists(table)
+
+
+# --- Retiring the legacy occurrence table (tasks 0009) -----------------------------------
+
+# Everything 0009 must keep, compared field by field (the removed column aside).
+PRESERVED_MODELS = (
+    ("accounts", "User"),
+    ("tasks", "TaskCategory"),
+    ("tasks", "Task"),
+    ("tasks", "TaskSchedule"),
+    ("tasks", "TaskCompletion"),
+    ("tasks", "StreakRecord"),
+    ("sync", "SyncOperation"),
+)
+
+
+def snapshot(apps):
+    rows = {}
+    for app_label, model_name in PRESERVED_MODELS:
+        model = apps.get_model(app_label, model_name)
+        fields = [
+            f.attname for f in model._meta.concrete_fields if f.attname != "legacy_occurrence_id"
+        ]
+        rows[model_name] = list(model.objects.order_by("pk").values_list(*fields))
+    return rows
+
+
+def column_exists(table, column):
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT 1 FROM information_schema.columns WHERE table_name = %s AND column_name = %s",
+            [table, column],
+        )
+        return cursor.fetchone() is not None
+
+
+def test_fresh_database_has_no_legacy_occurrence_storage():
+    assert not table_exists("tasks_legacytaskoccurrence")
+    assert not column_exists("tasks_taskcompletion", "legacy_occurrence_id")
+    assert column_exists("tasks_taskcompletion", "occurrence_key")
+
+
+def test_retiring_legacy_occurrences_keeps_all_task_data(legacy_data):
+    """An existing database at 0008, with completions still linked to legacy rows, a
+    category, streak records and sync records, upgrades to 0009 without losing any."""
+    apps = migrate_to(with_tasks_at(BEFORE_LEGACY_REMOVAL))
+    user = apps.get_model("accounts", "User").objects.get(pk=legacy_data["user_id"])
+    daily_id = legacy_data["tasks"]["daily"]
+    apps.get_model("tasks", "TaskCategory").objects.create(user=user, name="Home")
+    streak_model = apps.get_model("tasks", "StreakRecord")
+    streak_model.objects.create(user=user, kind="daily", longest=3)
+    streak_model.objects.create(user=user, kind="task", task_id=daily_id, longest=2)
+    apps.get_model("sync", "SyncOperation").objects.create(
+        user=user,
+        operation_id="6f1c0d52-3f39-4c47-9b8e-5a4a3f0b8d11",
+        operation_type="occurrence.complete",
+        status="applied",
+        result={"status": "applied", "entity": {"id": f"{daily_id}:2026-11-02"}},
+    )
+    linked = apps.get_model("tasks", "TaskCompletion").objects.exclude(
+        legacy_occurrence__isnull=True
+    )
+    assert linked.count() == 4  # the link 0009 drops is really in use here
+    before = snapshot(apps)
+
+    after = snapshot(migrate_to(latest()))
+
+    assert after == before
+    assert {name: len(rows) for name, rows in after.items()} == {
+        "User": 1,
+        "TaskCategory": 1,
+        "Task": 3,
+        "TaskSchedule": 3,
+        "TaskCompletion": 4,
+        "StreakRecord": 2,
+        "SyncOperation": 1,
+    }
+    assert not table_exists("tasks_legacytaskoccurrence")
+    assert not column_exists("tasks_taskcompletion", "legacy_occurrence_id")

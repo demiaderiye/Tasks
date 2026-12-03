@@ -5,7 +5,8 @@ categories, one-time and recurring tasks with versioned schedules, completion hi
 reminders, streaks, and offline-first mobile sync.
 
 This repository was split from the Task RPG project on 2026-12-02. The RPG layer
-(characters, rewards, items) was removed; see
+(characters, rewards, items) was removed, and the split is permanent: the app is
+independent of the RPG project and starts with its own data. See
 [docs/standalone-split.md](docs/standalone-split.md) for what changed and why.
 
 | Directory | Contents |

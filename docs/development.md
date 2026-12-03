@@ -89,37 +89,16 @@ No scheduled jobs are needed: occurrences are computed on read (the former
 `extend_occurrence_windows` command was removed with materialized occurrences).
 
 **Migrations that drop data:** `tasks.0005` retires the materialized-occurrence columns
-and cannot be reversed. Before applying it to a database with real data, take a backup
+and cannot be reversed. `tasks.0009` drops the `LegacyTaskOccurrence` table and the
+completions' link to it; reversing it recreates them empty. Before applying either to a
+database with real data, take a backup
 (`docker compose exec -T db pg_dump -U task_app -d task_app -Fc > backup.dump`); recovery
-is `pg_restore`. `tasks.0003`/`0004` are reversible.
+is `pg_restore` as the admin role, then the role script above. `tasks.0003`/`0004` are
+reversible. After a migration deletes a model, `python manage.py remove_stale_contenttypes
+--noinput` removes its leftover content type and permissions (idempotent).
 
-### Copying data from the RPG project (only with the data owner's authorization)
-
-The standalone database starts empty. To carry existing accounts, tasks and completion
-history over, restore a dump of the RPG database into it. The RPG database is only read;
-nothing is written to it.
-
-```bash
-# from the RPG repository root, with its database running
-docker compose exec -T db pg_dump -U task_rpg -d task_rpg -Fc > rpg.dump
-# from this repository root, against an empty task_app database (as the admin role)
-docker compose exec -T db pg_restore -U task_app -d task_app --no-owner < rpg.dump
-docker compose exec db sh /docker-entrypoint-initdb.d/10-app-role.sh   # hand tables to task_app_user
-cd backend
-python manage.py migrate                        # 0008 keeps longest streaks, drops RPG tables
-python manage.py remove_stale_contenttypes      # interactive: confirm removing progression types
-```
-
-`tasks.0008` copies each user's best longest-streak values to the task-domain records and
-then drops every `progression_*` table, so characters, rewards and items are not carried
-over. The copy is a one-way snapshot: later changes in either project stay separate.
-
-A restore needs an empty `task_app`, and a database that has been used for development
-is not empty. Back it up first (the `pg_dump` command above), stop the API, then as the
-admin: `docker compose exec db dropdb -U task_app task_app` and
-`docker compose exec db createdb -U task_app -O task_app_user task_app`. Restored users
-keep their passwords. Their refresh tokens stop working, because this app signs tokens
-with its own `DJANGO_SECRET_KEY`, so everyone signs in again.
+The RPG project's database is never a data source for this app: its development data is
+not transferred, and both its repository and its database are left untouched.
 
 ### Dependencies
 

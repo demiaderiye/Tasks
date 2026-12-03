@@ -165,9 +165,9 @@ completion history and records the longest runs.
   - Completing an already completed instance / reopening an open one → `applied` no-op
     returning current state (idempotent by meaning, not only by operation ID). Two
     devices completing the same instance produce one completion.
-  - Occurrence operations send `occurrence_key`. `occurrence_id` is still accepted: older
-    builds send a materialized occurrence UUID (resolved through the frozen
-    `LegacyTaskOccurrence` rows) or a key they received from the new feed.
+  - Occurrence operations send `occurrence_key`, the only supported occurrence identity.
+    The pre-virtual `occurrence_id` alias and its `LegacyTaskOccurrence` lookup were
+    removed (tasks 0009): every install of this app has always used keys.
   - Business-rule failures → `rejected` with an error code; the client rolls back the
     local change.
 - **Change feed:** categories in full; tasks changed since `cursor`; occurrences computed

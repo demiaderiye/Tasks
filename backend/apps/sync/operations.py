@@ -71,18 +71,10 @@ class TaskUpdatePayload(serializers.Serializer[None]):
 
 
 class OccurrenceReferencePayload(serializers.Serializer[None]):
-    """Identifies an occurrence by stable key. ``occurrence_id`` is what clients sent
-    before virtual occurrences (a materialized occurrence UUID, still resolvable) and
-    what older builds send with keys they received from the new feed."""
+    """Identifies an occurrence by its stable key; the completion service validates the
+    key's format (``invalid_occurrence_key``)."""
 
-    occurrence_key = serializers.CharField(required=False, max_length=80)
-    occurrence_id = serializers.CharField(required=False, max_length=80)
-
-    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
-        reference = attrs.get("occurrence_key") or attrs.get("occurrence_id")
-        if not reference:
-            raise serializers.ValidationError("Send occurrence_key (or legacy occurrence_id).")
-        return {**attrs, "reference": reference}
+    occurrence_key = serializers.CharField(max_length=80)
 
 
 class OccurrenceCompletePayload(OccurrenceReferencePayload):
@@ -182,7 +174,9 @@ def _create_task(context: SyncContext, payload: dict[str, Any]) -> OperationOutc
     is_active = _pop_is_active(fields)
     serializer = TaskSerializer(data=fields, context=context.serializer_context)
     serializer.is_valid(raise_exception=True)
-    task = create_task(context.user, serializer.to_task_input(), serializer.client_identifiers())
+    task = create_task(
+        context.user, serializer.to_task_input(), task_id=serializer.validated_data.get("id")
+    )
     if is_active is False:  # created and archived while offline
         task = set_task_archived(task, archived=True)
     return _applied(_serialize_task(context, task))
@@ -220,7 +214,7 @@ def _complete_occurrence(context: SyncContext, payload: dict[str, Any]) -> Opera
     result = complete_occurrence(
         context.user,
         CompletionRequest(
-            occurrence=request["reference"],
+            occurrence=request["occurrence_key"],
             source=CompletionSource.OFFLINE_SYNC,
             completed_at=request.get("completed_at"),
         ),
@@ -230,7 +224,7 @@ def _complete_occurrence(context: SyncContext, payload: dict[str, Any]) -> Opera
 
 def _reopen_occurrence(context: SyncContext, payload: dict[str, Any]) -> OperationOutcome:
     request = _validated(OccurrenceReferencePayload, payload)
-    result = reopen_occurrence(context.user, request["reference"])
+    result = reopen_occurrence(context.user, request["occurrence_key"])
     return _applied(_serialize_occurrence(context, result.occurrence))
 
 
