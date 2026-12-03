@@ -1,12 +1,18 @@
 from dataclasses import dataclass, replace
-from datetime import date
+from datetime import date, datetime
 
 import factory
 
 from apps.accounts.models import User, UserSettings
+from apps.tasks.completion import CompletionRequest, CompletionResult, complete_occurrence
 from apps.tasks.models import Task, TaskCategory, TaskPriority
 from apps.tasks.recurrence import Frequency
-from apps.tasks.services import RecurrenceInput, TaskInput, create_task
+from apps.tasks.services import (
+    RecurrenceInput,
+    TaskInput,
+    create_task,
+    recurrence_input_from_schedule,
+)
 
 TEST_PASSWORD = "correct-horse-battery-staple"
 
@@ -55,6 +61,32 @@ BASE_TASK_INPUT = TaskInput(
 def make_task(user: User, **overrides: object) -> Task:
     """Create a task through the real service (first schedule version included)."""
     return create_task(user, replace(BASE_TASK_INPUT, **overrides))
+
+
+def fresh(task: Task) -> Task:
+    """Reloaded with its schedule versions, the way selectors load tasks."""
+    return Task.objects.prefetch_related("schedules").get(pk=task.pk)
+
+
+def task_input_for(task: Task, **overrides: object) -> TaskInput:
+    """The task's current editable state with ``overrides``, for ``update_task``."""
+    current = fresh(task).current_schedule
+    base = replace(
+        BASE_TASK_INPUT,
+        title=task.title,
+        due_date=current.due_date,
+        due_time=current.due_time,
+        recurrence=recurrence_input_from_schedule(current),
+    )
+    return replace(base, **overrides)
+
+
+def complete(
+    user: User, task: Task, day: date | None = None, completed_at: datetime | None = None
+) -> CompletionResult:
+    """Complete ``task``'s instance on ``day`` through the real service."""
+    request = CompletionRequest(occurrence_key(task, day), completed_at=completed_at)
+    return complete_occurrence(user, request)
 
 
 def daily(start: date, **overrides: object) -> RecurrenceInput:

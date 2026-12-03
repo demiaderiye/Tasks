@@ -7,8 +7,19 @@ that change with design decisions, not with deployments.
 from datetime import timedelta
 
 # How far ahead devices receive (virtual) occurrences when they sync. Large enough for
-# offline use and upcoming-task views; nothing is stored for these dates.
+# offline use and upcoming-task views; nothing is stored for these dates. It is also the
+# Upcoming horizon: the API never shows a date the devices cannot also show offline.
 OCCURRENCE_WINDOW_DAYS = 30
+
+# Upcoming without an explicit range: tomorrow through this many days ahead.
+UPCOMING_DEFAULT_DAYS = 7
+
+# First day of a week for the weekly completion rate (Monday=0 … Sunday=6, the weekday
+# numbering recurrence uses). There is no per-user preference.
+WEEK_START_WEEKDAY = 0
+# How many weeks back the weekly completion rate can be asked for. Bounds read-time
+# expansion: each request expands every task's timeline from that week up to today.
+WEEKLY_COMPLETION_MAX_WEEKS_BACK = 52
 
 # How far back the latest instance of a recurring task is looked for when deciding what
 # is overdue. Bounds read-time expansion; an older pending recurring instance is history.

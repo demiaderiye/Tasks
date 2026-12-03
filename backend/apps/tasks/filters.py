@@ -14,6 +14,14 @@ class TaskStatus(models.TextChoices):
     ALL = "all", "All"
 
 
+class OccurrenceStatus(models.TextChoices):
+    """Upcoming's ``status``: the task list's vocabulary, applied per occurrence."""
+
+    OPEN = "open", "Open"
+    COMPLETED = "completed", "Completed"
+    ALL = "all", "All"
+
+
 class TaskFilter(filters.FilterSet):
     """Expects a queryset from ``selectors.tasks_with_completion_flag``.
 

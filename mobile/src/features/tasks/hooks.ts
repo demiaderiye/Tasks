@@ -14,10 +14,12 @@ import { todayInTimeZone } from '@/lib/dates';
 import { LOCAL_QUERY_KEY, queryKeys } from './queryKeys';
 import * as commands from './taskCommands';
 import type { TaskDraft } from './taskDraft';
+import type { UpcomingQuery } from './upcoming';
 import {
   getTask,
   getTaskOccurrences,
   getTodayEntries,
+  getUpcomingEntries,
   listTasks,
   type OccurrenceEntry,
   type TaskListFilters,
@@ -33,6 +35,17 @@ export function useTodayEntries() {
   return useQuery({
     queryKey: queryKeys.today(today),
     queryFn: () => getTodayEntries(db, today),
+  });
+}
+
+/** Reads synced occurrences from SQLite, so it works offline; `enabled` skips bad ranges. */
+export function useUpcomingEntries(query: UpcomingQuery, { enabled = true } = {}) {
+  const db = useSQLiteContext();
+  const today = useToday();
+  return useQuery({
+    queryKey: queryKeys.upcoming(query),
+    queryFn: () => getUpcomingEntries(db, query, today),
+    enabled,
   });
 }
 

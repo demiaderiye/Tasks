@@ -55,6 +55,12 @@ def _constants() -> tuple[_Constant, ...]:
             "apps/tasks/config.py",
         ),
         _Constant("MAX_REMINDER_REPEATS", task_config.MAX_REMINDER_REPEATS, "apps/tasks/config.py"),
+        _Constant(
+            "OCCURRENCE_WINDOW_DAYS", task_config.OCCURRENCE_WINDOW_DAYS, "apps/tasks/config.py"
+        ),
+        _Constant(
+            "UPCOMING_DEFAULT_DAYS", task_config.UPCOMING_DEFAULT_DAYS, "apps/tasks/config.py"
+        ),
         _Constant("FREQUENCIES", [f.value for f in Frequency], "apps/tasks/recurrence.py"),
         _Constant("PRIORITIES", [p.value for p in TaskPriority], "TaskPriority"),
     )

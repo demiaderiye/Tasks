@@ -8,6 +8,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from django.db.models import Q
 
@@ -100,6 +101,19 @@ class VirtualOccurrence:
     def state(self, today: date) -> OccurrenceState:
         return resolve_state(self.facts, today)
 
+    def in_day_plan(self, zone: ZoneInfo) -> bool:
+        """Whether this dated occurrence was part of its day's plan (``zone`` is the
+        user's timezone). A task archived on or after that day still counts for it, so
+        archiving an unfinished task cannot improve a day's daily streak or completion
+        rate."""
+        day = self.instance.scheduled_for
+        if day is None:
+            return False
+        if self.task.is_active:
+            return True
+        archived_at = self.task.archived_at
+        return archived_at is not None and archived_at.astimezone(zone).date() >= day
+
 
 class CompletionIndex:
     """Active completions of some tasks, looked up the way instances are identified."""
@@ -160,6 +174,15 @@ def occurrences_between(
     one, merged with completion state. Completed instances that the schedule no longer
     generates (history from earlier versions) are included too."""
     return _assemble(tasks, first, last, today, include_outside_one_time=False)
+
+
+def scheduled_occurrences(
+    tasks: Sequence[Task], first: date, last: date, today: date
+) -> list[VirtualOccurrence]:
+    """``occurrences_between`` without the undated instance: what is scheduled on a date
+    in ``[first, last]``. Today, Upcoming, streaks and the weekly completion rate all
+    count these; an undated one-time task is never scheduled on any day."""
+    return [o for o in occurrences_between(tasks, first, last, today) if o.scheduled_for]
 
 
 def sync_occurrences(

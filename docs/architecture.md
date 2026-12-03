@@ -140,6 +140,62 @@ completion history and records the longest runs.
   tasks. The mobile app caches the last answer read-only in SQLite `meta` for offline
   display and refetches it after every sync.
 
+## 3b. Upcoming and the weekly completion rate
+
+**One occurrence retrieval.** `occurrences.scheduled_occurrences(tasks, first, last,
+today)` (dated instances of `occurrences_between`: timeline expansion plus one batched
+completion query) is what Today, Upcoming, streaks and the weekly completion rate count.
+Each caller picks its tasks (active only, or all for history) and its local-date range;
+nothing else expands schedules. `VirtualOccurrence.in_day_plan` is the shared "did this
+occurrence belong to that day's plan" rule (an archived task still counts for days up to
+its archival), used by the daily streak and the weekly rate.
+
+**Upcoming** (`GET /occurrences/upcoming/`, selector `upcoming_occurrences`):
+- Inclusive local dates in the user's current timezone. The default is tomorrow through
+  `UPCOMING_DEFAULT_DAYS` (7) ahead; "Tomorrow", "Next 7 days" and "Next 30 days" are
+  `start`/`end` values. A range starts today at the earliest, so overdue and missed
+  occurrences never appear (Today and task history show those), and ends at most
+  `OCCURRENCE_WINDOW_DAYS` (30) ahead: the API never lists a date the devices cannot also
+  show offline. Longer or reversed ranges are a `validation_error`.
+- Active tasks only (archiving removes future occurrences). Undated one-time tasks are not
+  scheduled on a day, so they are not listed.
+- Filters use the task list's parameter names (`category`, `priority`, `recurring`) and
+  `status` = `open` (default) | `completed` | `all`. Only one-time tasks can be completed
+  ahead of their date, so `completed` lists those. Category and priority filter the tasks
+  before expansion; type and status are checked per occurrence.
+- Paginated like other lists; ordered by date, then Today's order.
+
+**Weekly completion rate** (`GET /weekly-completion/?week_of=`, `weekly_completion.py`):
+- *Eligible:* each occurrence scheduled on a day of the week, up to the cutoff, of a task
+  in that day's plan. Each logical instance counts once (occurrence keys plus the partial
+  unique index), so duplicate requests cannot inflate it.
+- *Cutoff:* today in the current week, the last day for a past week. Future days are left
+  out because nothing on them is due yet; including them would make every Monday look
+  bad. Today's open occurrences do count, so the rate can dip during the day and recover.
+- *Completed:* has an active completion now, whenever it was made. A late completion (a
+  one-time task, or a sparse recurring task completed while still overdue) counts for its
+  scheduled day; a reopened one does not. The daily streak instead only counts completions
+  made by the end of the day; the two are different metrics on purpose.
+- *Rate:* `completed * 100 // scheduled`, rounded down so 100 % means everything is done;
+  `null` when nothing was scheduled (no data, never a made-up 0 % or 100 %).
+- *Weeks* start on Monday (`WEEK_START_WEEKDAY`; there is no per-user preference). A
+  future week is rejected; a past one at most `WEEKLY_COMPLETION_MAX_WEEKS_BACK` (52)
+  weeks back, which bounds how much of each timeline a request expands.
+- *History:* past days use the schedule version that governed them (revisions are
+  prospective) and the completions as they are now, so the rate of a past week can still
+  rise if an overdue one-time task from it is completed later, or fall if one is reopened.
+  Days are local dates of each occurrence's key, so a timezone change or DST never moves or
+  duplicates a day; "today" follows the user's current timezone. Tasks are never deleted
+  (account deletion removes everything), so there is no deleted-task case.
+- Nothing is stored: like streaks, the rate is computed on read. One week costs three
+  queries however many tasks there are (Upcoming: three as well; both pinned by tests).
+
+**On the device**, Upcoming reads the occurrences the sync change feed already delivered
+(today − `SYNC_OCCURRENCE_LOOKBACK_DAYS` … today + `OCCURRENCE_WINDOW_DAYS`), with the
+same filters in SQL, so it works offline and needs no second recurrence engine. The weekly
+rate is only computed by the server; the app shows its last answer offline (marked, via
+`storage/jsonCache.ts`) and refetches it after every sync, together with streaks.
+
 ## 4. Offline synchronization (MVP)
 
 - The mobile UI reads **only** from SQLite. Writes go to SQLite immediately and append a
@@ -177,11 +233,12 @@ completion history and records the longest runs.
   non-pending rows for them first), dates that entered the window since the last sync, and
   instances whose completion changed. The cursor is taken *before* reading, minus a small
   overlap; upserts are idempotent, so overlap is harmless.
-- The device runs no recurrence engine. One-time instances get deterministic keys, so they
+- The device runs no recurrence engine (Upcoming reads this window, §3b). One-time instances get deterministic keys, so they
   can be completed before the first sync; recurring instances (and those after an offline
   schedule edit) arrive with the next sync. The SQLite v3 migration re-keyed cached rows
   and queued operations from row UUIDs to keys.
-- **Streaks are computed only by the server** (§3a); the client displays them.
+- **Streaks and the weekly completion rate are computed only by the server** (§3a, §3b);
+  the client displays them.
 
 ## 4a. Task reminders
 

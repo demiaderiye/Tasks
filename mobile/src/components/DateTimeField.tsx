@@ -21,6 +21,9 @@ interface DateTimeFieldProps {
   clearable?: boolean;
   placeholder?: string;
   error?: string;
+  /** Date mode only: the earliest and latest pickable dates (YYYY-MM-DD). */
+  minDate?: string;
+  maxDate?: string;
 }
 
 export function DateTimeField({
@@ -31,6 +34,8 @@ export function DateTimeField({
   clearable = true,
   placeholder = 'Not set',
   error,
+  minDate,
+  maxDate,
 }: DateTimeFieldProps) {
   const [open, setOpen] = useState(false);
   const display = value ? (mode === 'date' ? formatDisplayDate(value) : formatTime(value)) : null;
@@ -63,6 +68,8 @@ export function DateTimeField({
         <DateTimePicker
           mode={mode}
           value={pickerValue}
+          minimumDate={minDate ? fromIsoDate(minDate) : undefined}
+          maximumDate={maxDate ? fromIsoDate(maxDate) : undefined}
           onValueChange={(_event, date) => {
             setOpen(false);
             onChange(mode === 'date' ? toIsoDate(date) : toTimeString(date));

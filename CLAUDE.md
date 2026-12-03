@@ -28,18 +28,21 @@ and *current* streak (always computed) vs *longest* streak (stored, never lowere
 - Backend apps `accounts`, `tasks`, `sync`, `core`: models; DRF serializers; thin
   ViewSets; services in `services.py` and `completion.py`; reads in `selectors.py`.
   Occurrences: pure `timeline.py` (reuses `recurrence.py`), read-side merge with
-  completions in `occurrences.py`. Streaks: pure rules in `streak_rules.py` (no ORM),
-  history reads and longest-run records in `streaks.py`. Views never contain scheduling,
-  completion or streak logic. Never persist future occurrences; never mutate a past
+  completions in `occurrences.py` (`scheduled_occurrences` is the one range retrieval
+  Today, Upcoming, streaks and analytics share). Streaks: pure rules in `streak_rules.py`
+  (no ORM), history reads and longest-run records in `streaks.py`. Weekly completion
+  rate: `weekly_completion.py`. Views never contain scheduling, completion, streak or
+  analytics logic. Never persist future occurrences; never mutate a past
   schedule version.
 - Mobile: task and occurrence screens read only local SQLite, and their writes go through
   `taskCommands.ts` plus the sync outbox (categories and profile are online-only API
-  calls; streaks have a read-only SQLite cache via `storage/jsonCache.ts`). Server state
+  calls; streaks and the weekly completion rate have a read-only SQLite cache via
+  `storage/jsonCache.ts`). Upcoming reads the synced occurrence window. Server state
   uses TanStack Query; Zustand only for session and sync status.
 
 ### Server-computed values
-- The mobile client is untrusted: streaks and every other derived value are computed on
-  the server; the app only displays them.
+- The mobile client is untrusted: streaks, the weekly completion rate and every other
+  derived value are computed on the server; the app only displays them.
 - Completing an occurrence raises the longest-streak records inside the completion
   transaction (docs/architecture.md §3a). Reopening never lowers them.
 - Don't add RPG concepts (characters, XP, currencies, items) here. A future integration

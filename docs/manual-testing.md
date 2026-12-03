@@ -133,6 +133,34 @@ Checked on the Android emulator on 2026-12-02 unless marked **Untested**.
 - [x] Sign out and register another account: no tasks or streaks from the previous
       account.
 
+### Upcoming
+
+Checked on the Android emulator on 2026-12-02 unless marked **Untested**.
+
+- [x] The Upcoming tab opens on "Next 7 days": occurrences from tomorrow on, one section
+      per date, higher priority first; today's and overdue tasks are not listed.
+- [x] "Next 30 days" plus a category shows only that category's tasks; "Reset filters"
+      appears only while a filter is active and keeps the chosen range.
+- [x] Complete a future one-time task from its details: it leaves the default list and
+      appears under "Completed early" as Done.
+- [x] Tapping a row opens the task details.
+- [x] In airplane mode the list still shows the synced occurrences.
+- [ ] **Untested:** "Custom" range: the pickers allow only tomorrow through 30 days
+      ahead, and an end before the start shows an explanation instead of a list.
+- [ ] **Untested:** with no tasks in the range the screen says "Nothing coming up"; with
+      filters that match nothing it says "Nothing matches" and suggests resetting them.
+
+### Weekly completion rate
+
+Checked on the Android emulator on 2026-12-02.
+
+- [x] Today shows "N remaining" beside the done count, and a "Week of Mon, …" card with
+      the percent, "X of Y scheduled tasks done" and one bar per weekday (days after
+      today are outlined).
+- [x] Complete a task offline: the card keeps the last fetched values and says "Changes
+      waiting to sync are not counted yet."
+- [x] Reconnect: after the automatic sync the card shows the new rate and the note goes.
+
 ### Accessibility
 - [ ] **Untested:** turn on TalkBack and go through Today and a task form. Every control
       is read out by name, including the "busy" state while saving.
