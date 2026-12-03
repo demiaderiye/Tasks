@@ -165,6 +165,15 @@ its archival), used by the daily streak and the weekly rate.
   before expansion; type and status are checked per occurrence.
 - Paginated like other lists; ordered by date, then Today's order.
 
+**List order** (one rule, server and app): within a day, higher priority first
+(`TaskPriority`: a higher value is more important), then due time with untimed last, then
+title, then the occurrence key, so equal rows never swap between requests or pages. Lists
+spanning days (overdue, Upcoming) are by date first. Server: `_display_order` in
+`selectors.py`; app: `OCCURRENCE_ORDER` in `taskRepository.ts` (`due_at` is a UTC
+timestamp from the server, so it sorts as text). The task list (API and All tasks) is
+priority, then newest, then id. Before Phase 2.1 the server put lower priorities first
+and ordered by due time before priority; the app ignored due time.
+
 **Weekly completion rate** (`GET /weekly-completion/?week_of=`, `weekly_completion.py`):
 - *Eligible:* each occurrence scheduled on a day of the week, up to the cutoff, of a task
   in that day's plan. Each logical instance counts once (occurrence keys plus the partial
@@ -195,6 +204,39 @@ its archival), used by the daily streak and the weekly rate.
 same filters in SQL, so it works offline and needs no second recurrence engine. The weekly
 rate is only computed by the server; the app shows its last answer offline (marked, via
 `storage/jsonCache.ts`) and refetches it after every sync, together with streaks.
+
+## 3c. Mobile presentation: themes and list controls
+
+**Themes.** `constants/theme.ts` holds a light and a dark palette with the same semantic
+keys (background, surface, text, textMuted, primary, danger, success, warning, chip,
+overlay, …); `theme.test.ts` keeps raw colors out of components and checks text contrast
+(≥ 4.5:1) for both. Components write their stylesheet once against those keys with
+`createThemedStyles((colors) => ({…}))` (`features/appearance/theme.ts`), which builds
+both sheets up front and returns a hook picking the active one; values passed as props
+(icon colors, spinners) use `useColors()`. Headers and the tab bar follow
+`NAVIGATION_THEMES`; the status bar is `auto`. Category colors are user data and stay as
+chosen in both themes.
+
+**Theme preference** (System, the default, Light or Dark; Settings → Appearance) is a
+device setting, not account data: it is stored in `expo-secure-store` (key
+`appearance.theme`), because that store reads synchronously, so the choice is applied
+before the first frame, and it is not in SQLite `meta`, which sign-out empties. Applying
+it calls `Appearance.setColorScheme` (`auto` for System), so React Native's
+`useColorScheme`, the native night mode and the date pickers follow it (Alert dialogs
+should too; not yet checked on a device), and System follows device changes while the
+app runs. `app.json` sets
+`userInterfaceStyle: "automatic"`.
+
+**Filters.** Upcoming shows one row: a date-range button and a Filters button with the
+number of active filters (`countActiveFilters`). Both open a `BottomSheet` (React Native
+`Modal`: Android back, the backdrop and Done close it). `FilterSheet` is shared with All
+tasks; each screen passes its own chip groups and keeps the filter state, so choices
+survive closing the sheet and the SQLite queries are unchanged.
+
+**Weekly card.** Each day is drawn from the server's per-day counts in one of five shapes
+(`dayState`): complete (full bar and a check), partial (proportional fill), none done
+(empty outlined bar), nothing scheduled (a dash), not counted yet (dashed outline), and
+each has its own spoken description. The headline percentage is the server's.
 
 ## 4. Offline synchronization (MVP)
 
@@ -239,6 +281,12 @@ rate is only computed by the server; the app shows its last answer offline (mark
   and queued operations from row UUIDs to keys.
 - **Streaks and the weekly completion rate are computed only by the server** (§3a, §3b);
   the client displays them.
+- **Coordinator lifetime:** `useSyncCoordinator` (mounted once while signed in) runs one
+  sync at a time. Android recreates the activity on some configuration changes (font
+  size, for one), which remounts the React root; `SQLiteProvider` then closes the old
+  database while a sync may still be running on it. The unmounted coordinator ignores
+  that run's outcome (no notice, no further database reads), and the new one syncs on
+  mount.
 
 ## 4a. Task reminders
 

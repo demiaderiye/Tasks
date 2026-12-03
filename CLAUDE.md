@@ -59,7 +59,9 @@ No Redis, Celery, microservices or Kubernetes.
   value into the app.
 - Mobile colors, font sizes/weights, spacing, radii, border widths and state opacities
   are tokens in `mobile/src/constants/theme.ts`. No raw values elsewhere
-  (`theme.test.ts` enforces it).
+  (`theme.test.ts` enforces it). Colors come in a light and a dark palette with the same
+  semantic keys: components style themselves with `createThemedStyles` / `useColors`
+  (`features/appearance/theme.ts`), never a palette directly (docs/architecture.md §3c).
 - Migrations are schema and one-time format changes only. Changes to users' data
   (backfills) go in idempotent management commands built on services; never edit or
   delete a migration once it is shared.
