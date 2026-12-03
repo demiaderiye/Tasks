@@ -4,7 +4,16 @@
  */
 import { z } from 'zod';
 
-import type { Frequency, IsoDate, Priority, Recurrence, Task, Uuid } from '@/api/types';
+import {
+  FREQUENCIES,
+  PRIORITIES,
+  type Frequency,
+  type IsoDate,
+  type Priority,
+  type Recurrence,
+  type Task,
+  type Uuid,
+} from '@/api/types';
 import {
   DEFAULT_REMINDER_REPEAT_MINUTES,
   TASK_DIFFICULTY_DEFAULT,
@@ -36,12 +45,12 @@ export const taskFormSchema = z
     title: z.string().trim().min(1, 'Title is required.').max(TASK_TITLE_MAX_LENGTH),
     description: z.string().max(5000),
     category: z.string().nullable(),
-    priority: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]),
+    priority: z.literal(PRIORITIES),
     difficulty: z.number().int().min(TASK_DIFFICULTY_MIN).max(TASK_DIFFICULTY_MAX),
     scheduleType: z.enum(['once', 'recurring']),
     dueDate: z.string().nullable(),
     dueTime: z.string().nullable(),
-    frequency: z.enum(['daily', 'weekly', 'monthly']),
+    frequency: z.enum(FREQUENCIES),
     interval: z.number().int().min(1).max(MAX_RECURRENCE_INTERVAL),
     weekdays: z.array(z.number().int().min(0).max(6)),
     monthDay: z.number().int().min(1).max(31).nullable(),

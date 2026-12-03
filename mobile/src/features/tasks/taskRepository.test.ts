@@ -62,7 +62,10 @@ describe('getUpcomingEntries', () => {
     expect(call?.sql).toContain('t.is_active = 1');
     expect(call?.sql).toContain('o.scheduled_for BETWEEN ? AND ?');
     expect(call?.sql).toContain('o.completed_at IS NULL');
-    expect(call?.sql).toMatch(/ORDER BY o\.scheduled_for, t\.priority DESC, t\.title$/);
+    // The resulting order is checked against real SQLite in taskOrdering.test.ts.
+    expect(call?.sql).toMatch(
+      /ORDER BY o\.scheduled_for, t\.priority DESC, o\.due_at IS NULL, o\.due_at, t\.title, o\.id$/,
+    );
   });
 
   it('applies category, priority, type and status filters', async () => {

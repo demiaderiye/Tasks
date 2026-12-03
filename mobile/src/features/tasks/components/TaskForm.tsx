@@ -2,7 +2,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { useController, useForm, useWatch, type Control } from 'react-hook-form';
 import { Switch, Text, View } from 'react-native';
 
-import type { Category } from '@/api/types';
+import { FREQUENCIES, PRIORITIES, type Category } from '@/api/types';
 import { Button } from '@/components/Button';
 import { ChoiceChips } from '@/components/ChoiceChips';
 import { DateTimeField } from '@/components/DateTimeField';
@@ -33,7 +33,7 @@ interface TaskFormProps {
   onSubmit: (values: TaskFormValues) => void;
 }
 
-const priorityOptions = ([1, 2, 3, 4] as const).map((value) => ({
+const priorityOptions = PRIORITIES.map((value) => ({
   value,
   label: PRIORITY_LABELS[value],
 }));
@@ -41,7 +41,7 @@ const difficultyOptions = Array.from(
   { length: TASK_DIFFICULTY_MAX - TASK_DIFFICULTY_MIN + 1 },
   (_, index) => TASK_DIFFICULTY_MIN + index,
 ).map((value) => ({ value, label: `${value} · ${DIFFICULTY_LABELS[value] ?? ''}` }));
-const frequencyOptions = (['daily', 'weekly', 'monthly'] as const).map((value) => ({
+const frequencyOptions = FREQUENCIES.map((value) => ({
   value,
   label: FREQUENCY_LABELS[value],
 }));

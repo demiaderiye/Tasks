@@ -213,6 +213,28 @@ class TestOccurrences:
             "Untimed",
         ]
 
+    def test_higher_priority_first_within_each_date(self, user, auth_client):
+        make_task(
+            user, title="Day 2 low", due_date=days(2), due_time=time(6), priority=TaskPriority.LOW
+        )
+        make_task(user, title="Day 2 urgent", due_date=days(2), priority=TaskPriority.URGENT)
+        make_task(user, title="Day 1 low", due_date=days(1), priority=TaskPriority.LOW)
+        make_task(user, title="Day 1 high", due_date=days(1), priority=TaskPriority.HIGH)
+        make_task(user, title="Day 1 high", due_date=days(1), priority=TaskPriority.HIGH)
+
+        response = get_upcoming(auth_client)
+
+        assert [title for title, _ in listed(response)] == [
+            "Day 1 high",
+            "Day 1 high",
+            "Day 1 low",
+            "Day 2 urgent",
+            "Day 2 low",
+        ]
+        # Equal tasks are ordered by their occurrence key, so pages never swap them.
+        ids = [entry["id"] for entry in response.json()["results"][:2]]
+        assert ids == sorted(ids)
+
     def test_paginated_like_other_lists(self, user, auth_client):
         make_task(user, title="Daily", recurrence=daily(TODAY))
 

@@ -65,7 +65,10 @@ class TaskCategory(TimestampedModel):
 
 
 class TaskPriority(models.IntegerChoices):
-    """Urgency/importance. Deliberately independent of difficulty (effort)."""
+    """Urgency/importance. Deliberately independent of difficulty (effort).
+
+    A higher value is more important: every list shows higher priorities first.
+    """
 
     LOW = 1, "Low"
     MEDIUM = 2, "Medium"

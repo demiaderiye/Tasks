@@ -4,7 +4,7 @@ from datetime import timedelta
 import pytest
 from django.urls import reverse
 
-from apps.tasks.models import Task, TaskCompletion, TaskSchedule
+from apps.tasks.models import Task, TaskCompletion, TaskPriority, TaskSchedule
 from apps.tasks.scheduling import timeline_for
 from tests.conftest import TODAY
 from tests.factories import TaskCategoryFactory, daily, make_task, occurrence_key
@@ -226,6 +226,17 @@ class TestListAndFilters:
 
         assert [t["title"] for t in completed] == ["Done"]
         assert sorted(t["title"] for t in open_tasks) == ["Daily", "Pending"]
+
+    def test_list_shows_higher_priority_first_then_newest(self, auth_client, user, frozen_time):
+        make_task(user, title="Old urgent", priority=TaskPriority.URGENT)
+        frozen_time.shift(timedelta(minutes=1))
+        make_task(user, title="Low", priority=TaskPriority.LOW)
+        frozen_time.shift(timedelta(minutes=1))
+        make_task(user, title="New urgent", priority=TaskPriority.URGENT)
+
+        results = auth_client.get(LIST_URL).json()["results"]
+
+        assert [t["title"] for t in results] == ["New urgent", "Old urgent", "Low"]
 
     def test_list_is_paginated(self, auth_client, user):
         for index in range(3):

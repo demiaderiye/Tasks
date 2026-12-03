@@ -44,9 +44,15 @@ def tasks_with_completion_flag(user: User) -> QuerySet[Task]:
     currently_one_time = TaskSchedule.objects.filter(
         task=OuterRef("pk"), effective_until__isnull=True, kind=ScheduleKind.ONE_TIME
     )
-    return owned_tasks(user).annotate(
-        is_completed=Exists(done_in_current_segment) & Exists(currently_one_time),
-        is_one_time=Exists(currently_one_time),
+    return (
+        owned_tasks(user)
+        .annotate(
+            is_completed=Exists(done_in_current_segment) & Exists(currently_one_time),
+            is_one_time=Exists(currently_one_time),
+        )
+        # The task list's order, as in the app's All tasks: higher priority first, then
+        # newest; the id makes equal rows (and so pagination) stable.
+        .order_by("-priority", "-created_at", "-id")
     )
 
 
@@ -58,7 +64,7 @@ def today_occurrences(
     due_today = scheduled_occurrences(tasks, today, today, today)
     overdue = overdue_occurrences(tasks, today)
     due_today.sort(key=_display_order)
-    overdue.sort(key=lambda occurrence: (occurrence.scheduled_for, occurrence.task.priority))
+    overdue.sort(key=_dated_display_order)
     return due_today, overdue
 
 
@@ -92,9 +98,7 @@ def upcoming_occurrences(user: User, query: UpcomingQuery, today: date) -> list[
         if (query.recurring is None or occurrence.instance.is_recurring == query.recurring)
         and _has_status(occurrence, query.status)
     ]
-    return sorted(
-        found, key=lambda occurrence: (occurrence.scheduled_for, *_display_order(occurrence))
-    )
+    return sorted(found, key=_dated_display_order)
 
 
 def _has_status(occurrence: VirtualOccurrence, status: OccurrenceStatus) -> bool:
@@ -113,12 +117,28 @@ def task_completion_history(task: Task) -> QuerySet[TaskCompletion]:
     return TaskCompletion.objects.filter(task=task).select_related("schedule")
 
 
-def _display_order(occurrence: VirtualOccurrence) -> tuple[bool, float, int, str]:
-    # Same order the materialized query used: due time (untimed last), priority, title.
+def _display_order(occurrence: VirtualOccurrence) -> tuple[int, bool, float, str, str]:
+    """Order within one day: higher priority first, then due time (untimed last), title,
+    and the occurrence key so equal tasks never swap places between requests.
+
+    The app sorts its local lists the same way (``OCCURRENCE_ORDER`` in
+    ``mobile/src/features/tasks/taskRepository.ts``); change both together.
+    """
     due_at = occurrence.due_at
     return (
+        -occurrence.task.priority,
         due_at is None,
         due_at.timestamp() if due_at is not None else 0.0,
-        occurrence.task.priority,
         occurrence.task.title,
+        occurrence.id,
     )
+
+
+def _dated_display_order(
+    occurrence: VirtualOccurrence,
+) -> tuple[date, int, bool, float, str, str]:
+    """Date first (lists spanning days are grouped by date), then the day's order."""
+    # Callers pass dated occurrences only (Today's overdue list, Upcoming ranges).
+    if occurrence.scheduled_for is None:
+        raise ValueError(f"Occurrence {occurrence.id} has no date to order by.")
+    return (occurrence.scheduled_for, *_display_order(occurrence))
