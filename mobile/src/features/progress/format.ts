@@ -1,5 +1,6 @@
 import type { IsoDate, WeeklyCompletion } from '@/api/types';
 import { WEEKDAY_SHORT_LABELS } from '@/constants/tasks';
+import { assertNever } from '@/lib/assertNever';
 import { addDaysToIsoDate, fromIsoDate } from '@/lib/dates';
 
 const DAYS_PER_WEEK = 7;
@@ -44,4 +45,36 @@ export function describeWeeklyCounts(summary: WeeklyCompletion): string {
   return summary.completion_percent === null
     ? 'The rate appears once tasks are scheduled this week.'
     : `${summary.completed} of ${summary.scheduled} scheduled tasks done`;
+}
+
+/**
+ * How a day of the week is drawn. Read from the server's per-day counts only: which days
+ * count, and what counts as done, is decided by the server.
+ */
+export type DayState = 'complete' | 'partial' | 'noneDone' | 'nothingScheduled' | 'notCounted';
+
+export function dayState(slot: WeekDaySlot): DayState {
+  if (slot.scheduled === null) return 'notCounted';
+  if (slot.scheduled === 0) return 'nothingScheduled';
+  if (slot.completed === 0) return 'noneDone';
+  return slot.completed >= slot.scheduled ? 'complete' : 'partial';
+}
+
+/** What a screen reader says for a day: every state in words, not only in shape. */
+export function describeDay(slot: WeekDaySlot): string {
+  const weekday = fromIsoDate(slot.date).toLocaleDateString(undefined, { weekday: 'long' });
+  const state = dayState(slot);
+  switch (state) {
+    case 'complete':
+      return `${weekday}: all ${slot.scheduled} done`;
+    case 'partial':
+    case 'noneDone':
+      return `${weekday}: ${slot.completed} of ${slot.scheduled} done`;
+    case 'nothingScheduled':
+      return `${weekday}: nothing scheduled`;
+    case 'notCounted':
+      return `${weekday}: later this week, not counted yet`;
+    default:
+      return assertNever(state, 'day state');
+  }
 }

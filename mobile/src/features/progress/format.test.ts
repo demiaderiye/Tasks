@@ -1,7 +1,13 @@
 import { describe, expect, it } from '@jest/globals';
 
-import { describeWeeklyCompletion, describeWeeklyCounts, weekSlots } from './format';
-import { EMPTY_WEEK, PARTIAL_WEEK } from './testWeeks';
+import {
+  dayState,
+  describeDay,
+  describeWeeklyCompletion,
+  describeWeeklyCounts,
+  weekSlots,
+} from './format';
+import { EMPTY_WEEK, MIXED_WEEK, PARTIAL_WEEK } from './testWeeks';
 
 describe('weekSlots', () => {
   it('has seven Monday-first days and leaves days after the cutoff uncounted', () => {
@@ -37,5 +43,25 @@ describe('describeWeeklyCompletion', () => {
   it('says there is no data instead of showing 0% or 100%', () => {
     expect(describeWeeklyCompletion(EMPTY_WEEK)).toBe('Nothing scheduled yet');
     expect(describeWeeklyCounts(EMPTY_WEEK)).not.toMatch(/%/);
+  });
+});
+
+describe('dayState', () => {
+  it('tells apart every state the day bars draw', () => {
+    expect(weekSlots(MIXED_WEEK).map(dayState)).toEqual([
+      'complete',
+      'nothingScheduled',
+      'partial',
+      'noneDone',
+      'partial',
+      'notCounted',
+      'notCounted',
+    ]);
+  });
+
+  it('never calls a day without tasks complete or missed', () => {
+    const slot = { date: '2026-11-10', label: 'Tue', scheduled: 0, completed: 0 };
+    expect(dayState(slot)).toBe('nothingScheduled');
+    expect(describeDay(slot)).toBe('Tuesday: nothing scheduled');
   });
 });

@@ -1,15 +1,19 @@
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { Text, View } from 'react-native';
 
 import type { WeeklyCompletion } from '@/api/types';
 import { ProgressBar } from '@/components/ProgressBar';
 import { borderWidths, fontSizes, fontWeights, radius, spacing } from '@/constants/theme';
-import { createThemedStyles } from '@/features/appearance/theme';
+import { createThemedStyles, useColors } from '@/features/appearance/theme';
 import { formatDisplayDate } from '@/lib/dates';
 
 import {
+  dayState,
+  describeDay,
   describeWeeklyCompletion,
   describeWeeklyCounts,
   weekSlots,
+  type DayState,
   type WeekDaySlot,
 } from './format';
 
@@ -62,24 +66,33 @@ export function WeeklyCompletionCard({
   );
 }
 
+/** Each state has its own shape, so none of them depends on color alone. */
+const TRACK_STYLES = {
+  complete: 'track',
+  partial: 'track',
+  noneDone: 'trackOutlined',
+  nothingScheduled: 'trackBlank',
+  notCounted: 'trackDashed',
+} as const satisfies Record<DayState, string>;
+
 function DayBar({ slot }: { slot: WeekDaySlot }) {
   const styles = useStyles();
-  const notCounted = slot.scheduled === null;
+  const colors = useColors();
+  const state = dayState(slot);
   const ratio = slot.scheduled ? slot.completed / slot.scheduled : 0;
   return (
-    <View
-      style={styles.day}
-      accessible
-      accessibilityLabel={
-        notCounted
-          ? `${slot.label}: not due yet`
-          : `${slot.label}: ${slot.completed} of ${slot.scheduled} done`
-      }
-    >
-      <View style={[styles.track, notCounted && styles.trackFuture]}>
-        <View style={[styles.fill, { height: `${Math.round(ratio * 100)}%` }]} />
+    <View style={styles.day} accessible accessibilityLabel={describeDay(slot)}>
+      <View style={[styles.track, styles[TRACK_STYLES[state]]]}>
+        {state === 'complete' || state === 'partial' ? (
+          <View style={[styles.fill, { height: `${Math.round(ratio * 100)}%` }]}>
+            {state === 'complete' ? (
+              <Ionicons name="checkmark" size={fontSizes.sm} color={colors.primaryText} />
+            ) : null}
+          </View>
+        ) : null}
+        {state === 'nothingScheduled' ? <View style={styles.dash} /> : null}
       </View>
-      <Text style={[styles.dayLabel, notCounted && styles.dayLabelFuture]}>
+      <Text style={[styles.dayLabel, state === 'notCounted' && styles.dayLabelMuted]}>
         {slot.label.charAt(0)}
       </Text>
     </View>
@@ -108,12 +121,24 @@ const useStyles = createThemedStyles((colors) => ({
     justifyContent: 'flex-end',
     overflow: 'hidden',
   },
-  trackFuture: {
-    backgroundColor: colors.surface,
+  // Scheduled, none done: an empty container with a solid edge.
+  trackOutlined: { borderWidth: borderWidths.thin, borderColor: colors.textMuted },
+  // Nothing to do: no container, only a short dash.
+  trackBlank: { backgroundColor: 'transparent', justifyContent: 'center', alignItems: 'center' },
+  // Later this week: an outline of a day still to come.
+  trackDashed: {
+    backgroundColor: 'transparent',
     borderWidth: borderWidths.thin,
-    borderColor: colors.border,
+    borderStyle: 'dashed',
+    borderColor: colors.textMuted,
   },
-  fill: { width: '100%', backgroundColor: colors.success },
+  fill: {
+    width: '100%',
+    backgroundColor: colors.success,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dash: { width: '40%', height: borderWidths.thick, backgroundColor: colors.textMuted },
   dayLabel: { color: colors.text, fontSize: fontSizes.xs },
-  dayLabelFuture: { color: colors.textMuted },
+  dayLabelMuted: { color: colors.textMuted },
 }));
