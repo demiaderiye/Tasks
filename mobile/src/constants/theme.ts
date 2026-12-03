@@ -91,3 +91,15 @@ export const CATEGORY_COLORS = [
   '#14B8A6',
   '#6B7280',
 ] as const;
+
+/** What screen readers say for each picker color. */
+export const CATEGORY_COLOR_NAMES: Record<(typeof CATEGORY_COLORS)[number], string> = {
+  '#5B4BDB': 'Purple',
+  '#22C55E': 'Green',
+  '#0EA5E9': 'Blue',
+  '#F59E0B': 'Amber',
+  '#EF4444': 'Red',
+  '#EC4899': 'Pink',
+  '#14B8A6': 'Teal',
+  '#6B7280': 'Gray',
+};

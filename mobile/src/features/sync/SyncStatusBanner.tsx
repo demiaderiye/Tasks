@@ -1,6 +1,13 @@
 import { Pressable, Text, View } from 'react-native';
 
-import { borderWidths, fontSizes, fontWeights, radius, spacing } from '@/constants/theme';
+import {
+  MIN_TOUCH_SIZE,
+  borderWidths,
+  fontSizes,
+  fontWeights,
+  radius,
+  spacing,
+} from '@/constants/theme';
 import { createThemedStyles } from '@/features/appearance/theme';
 
 import { useSyncStore } from './syncStore';
@@ -28,7 +35,12 @@ export function SyncStatusBanner() {
         </Text>
       ))}
       {notices.length > 0 ? (
-        <Pressable accessibilityRole="button" onPress={dismissNotices}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Dismiss sync notices"
+          onPress={dismissNotices}
+          style={styles.dismissButton}
+        >
           <Text style={styles.dismiss}>Dismiss</Text>
         </Pressable>
       ) : null}
@@ -47,5 +59,6 @@ const useStyles = createThemedStyles((colors) => ({
   },
   text: { color: colors.text, fontSize: fontSizes.sm },
   notice: { color: colors.warning },
-  dismiss: { color: colors.primary, fontWeight: fontWeights.semibold, marginTop: spacing.xs },
+  dismissButton: { minHeight: MIN_TOUCH_SIZE, justifyContent: 'center', alignSelf: 'flex-start' },
+  dismiss: { color: colors.primary, fontWeight: fontWeights.semibold },
 }));

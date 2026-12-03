@@ -1,6 +1,14 @@
 import { Pressable, ScrollView, Text, View } from 'react-native';
 
-import { borderWidths, fontSizes, fontWeights, opacity, radius, spacing } from '@/constants/theme';
+import {
+  MIN_TOUCH_SIZE,
+  borderWidths,
+  fontSizes,
+  fontWeights,
+  opacity,
+  radius,
+  spacing,
+} from '@/constants/theme';
 import { createThemedStyles } from '@/features/appearance/theme';
 
 export interface ChoiceOption<Value> {
@@ -66,6 +74,8 @@ const useStyles = createThemedStyles((colors) => ({
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   noWrap: { flexWrap: 'nowrap' },
   chip: {
+    minHeight: MIN_TOUCH_SIZE,
+    justifyContent: 'center',
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
     borderRadius: radius.pill,

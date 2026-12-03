@@ -11,6 +11,8 @@ import { TextField } from '@/components/TextField';
 import {
   borderWidths,
   CATEGORY_COLORS,
+  CATEGORY_COLOR_NAMES,
+  MIN_TOUCH_SIZE,
   fontSizes,
   fontWeights,
   radius,
@@ -25,6 +27,8 @@ interface Draft {
   name: string;
   color: string;
 }
+
+const SWATCH_SIZE = MIN_TOUCH_SIZE - 2 * spacing.xs;
 
 const EMPTY_DRAFT: Draft = { id: null, name: '', color: CATEGORY_COLORS[0] };
 
@@ -79,7 +83,9 @@ export default function CategoriesScreen() {
             <Pressable
               key={color}
               accessibilityRole="button"
-              accessibilityLabel={`Color ${color}`}
+              accessibilityLabel={`Color: ${CATEGORY_COLOR_NAMES[color]}`}
+              // 40 dp swatches, 48 dp to the touch; the 8 dp gaps keep neighbors apart.
+              hitSlop={spacing.xs}
               accessibilityState={{ selected: draft.color === color }}
               onPress={() => setDraft({ ...draft, color })}
               style={[
@@ -106,13 +112,20 @@ export default function CategoriesScreen() {
           <Text style={[styles.name, styles.label]}>{category.name}</Text>
           <Pressable
             accessibilityRole="button"
+            accessibilityLabel={`Edit ${category.name}`}
+            style={styles.actionButton}
             onPress={() =>
               setDraft({ id: category.id, name: category.name, color: category.color })
             }
           >
             <Text style={styles.action}>Edit</Text>
           </Pressable>
-          <Pressable accessibilityRole="button" onPress={() => void remove(category)}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Delete ${category.name}`}
+            style={styles.actionButton}
+            onPress={() => void remove(category)}
+          >
             <Text style={[styles.action, styles.danger]}>Delete</Text>
           </Pressable>
         </View>
@@ -132,7 +145,7 @@ const useStyles = createThemedStyles((colors) => ({
     borderColor: colors.border,
   },
   swatches: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-  swatch: { width: 32, height: 32, borderRadius: radius.pill },
+  swatch: { width: SWATCH_SIZE, height: SWATCH_SIZE, borderRadius: radius.pill },
   swatchSelected: { borderWidth: borderWidths.thick, borderColor: colors.text },
   section: { ...typography.heading, color: colors.text, marginTop: spacing.sm },
   row: {
@@ -146,6 +159,11 @@ const useStyles = createThemedStyles((colors) => ({
   dot: { width: 14, height: 14, borderRadius: radius.pill },
   label: { flex: 1 },
   name: { color: colors.text, fontSize: fontSizes.lg },
+  actionButton: {
+    minHeight: MIN_TOUCH_SIZE,
+    justifyContent: 'center',
+    paddingHorizontal: spacing.xs,
+  },
   action: { color: colors.primary, fontWeight: fontWeights.semibold },
   danger: { color: colors.danger },
 }));
