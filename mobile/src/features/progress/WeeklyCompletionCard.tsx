@@ -1,8 +1,9 @@
-import { StyleSheet, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
 
 import type { WeeklyCompletion } from '@/api/types';
 import { ProgressBar } from '@/components/ProgressBar';
-import { borderWidths, colors, fontSizes, fontWeights, radius, spacing } from '@/constants/theme';
+import { borderWidths, fontSizes, fontWeights, radius, spacing } from '@/constants/theme';
+import { createThemedStyles } from '@/features/appearance/theme';
 import { formatDisplayDate } from '@/lib/dates';
 
 import {
@@ -31,6 +32,7 @@ export function WeeklyCompletionCard({
   offlineSince = null,
   pendingChanges = 0,
 }: WeeklyCompletionCardProps) {
+  const styles = useStyles();
   const headline = describeWeeklyCompletion(summary);
   const counts = describeWeeklyCounts(summary);
   return (
@@ -61,6 +63,7 @@ export function WeeklyCompletionCard({
 }
 
 function DayBar({ slot }: { slot: WeekDaySlot }) {
+  const styles = useStyles();
   const notCounted = slot.scheduled === null;
   const ratio = slot.scheduled ? slot.completed / slot.scheduled : 0;
   return (
@@ -83,7 +86,7 @@ function DayBar({ slot }: { slot: WeekDaySlot }) {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((colors) => ({
   card: {
     backgroundColor: colors.surface,
     borderWidth: borderWidths.thin,
@@ -113,4 +116,4 @@ const styles = StyleSheet.create({
   fill: { width: '100%', backgroundColor: colors.success },
   dayLabel: { color: colors.text, fontSize: fontSizes.xs },
   dayLabelFuture: { color: colors.textMuted },
-});
+}));

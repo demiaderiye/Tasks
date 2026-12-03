@@ -1,10 +1,12 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { RefreshControl, SectionList, StyleSheet, Text } from 'react-native';
+import { SectionList, Text } from 'react-native';
 
 import { EmptyState, ErrorMessage, LoadingState } from '@/components/StatusViews';
 import { Screen } from '@/components/Screen';
-import { colors, spacing, typography } from '@/constants/theme';
+import { ThemedRefreshControl } from '@/components/ThemedRefreshControl';
+import { spacing, typography } from '@/constants/theme';
+import { createThemedStyles } from '@/features/appearance/theme';
 import { useCategories, useCategoryColors } from '@/features/categories/hooks';
 import { SyncStatusBanner } from '@/features/sync/SyncStatusBanner';
 import { syncNow, useSyncStore } from '@/features/sync/syncStore';
@@ -21,6 +23,7 @@ import {
 import { formatDisplayDate } from '@/lib/dates';
 
 export default function UpcomingScreen() {
+  const styles = useStyles();
   const today = useToday();
   const [selection, setSelection] = useState(() => initialUpcomingSelection(today));
   const range = selectedRange(selection, today);
@@ -53,7 +56,9 @@ export default function UpcomingScreen() {
         // Dates scroll with their tasks; virtualization keeps a 30-day range cheap.
         stickySectionHeadersEnabled={false}
         contentContainerStyle={styles.content}
-        refreshControl={<RefreshControl refreshing={isSyncing} onRefresh={() => void syncNow()} />}
+        refreshControl={
+          <ThemedRefreshControl refreshing={isSyncing} onRefresh={() => void syncNow()} />
+        }
         ListHeaderComponent={
           <>
             <SyncStatusBanner />
@@ -86,7 +91,7 @@ export default function UpcomingScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((colors) => ({
   content: { gap: spacing.md, paddingBottom: spacing.xl },
   date: { ...typography.heading, color: colors.text, marginTop: spacing.sm },
-});
+}));

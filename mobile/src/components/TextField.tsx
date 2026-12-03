@@ -1,6 +1,7 @@
-import { StyleSheet, Text, TextInput, View, type TextInputProps } from 'react-native';
+import { Text, TextInput, View, type TextInputProps } from 'react-native';
 
-import { borderWidths, colors, fontSizes, fontWeights, radius, spacing } from '@/constants/theme';
+import { borderWidths, fontSizes, fontWeights, radius, spacing } from '@/constants/theme';
+import { createThemedStyles, useColors } from '@/features/appearance/theme';
 
 export interface TextFieldProps extends Omit<TextInputProps, 'style'> {
   label: string;
@@ -8,6 +9,8 @@ export interface TextFieldProps extends Omit<TextInputProps, 'style'> {
 }
 
 export function TextField({ label, error, ...inputProps }: TextFieldProps) {
+  const styles = useStyles();
+  const colors = useColors();
   return (
     <View style={styles.container}>
       <Text style={styles.label}>{label}</Text>
@@ -22,7 +25,7 @@ export function TextField({ label, error, ...inputProps }: TextFieldProps) {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((colors) => ({
   container: { gap: spacing.xs },
   label: { color: colors.text, fontWeight: fontWeights.semibold },
   input: {
@@ -38,4 +41,4 @@ const styles = StyleSheet.create({
   multiline: { minHeight: 88, textAlignVertical: 'top' },
   inputError: { borderColor: colors.danger },
   error: { color: colors.danger, fontSize: fontSizes.sm },
-});
+}));

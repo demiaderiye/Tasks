@@ -1,12 +1,13 @@
 import { router, Stack, useLocalSearchParams } from 'expo-router';
-import { StyleSheet, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
 
 import { Button } from '@/components/Button';
 import { confirmAction } from '@/components/confirmAction';
 import { EmptyState, LoadingState } from '@/components/StatusViews';
 import { Screen } from '@/components/Screen';
 import { DIFFICULTY_LABELS, PRIORITY_LABELS } from '@/constants/tasks';
-import { borderWidths, colors, radius, spacing, typography } from '@/constants/theme';
+import { borderWidths, radius, spacing, typography } from '@/constants/theme';
+import { createThemedStyles } from '@/features/appearance/theme';
 import { useCategories } from '@/features/categories/hooks';
 import { describeTaskStreak } from '@/features/streaks/format';
 import { useStreaks } from '@/features/streaks/hooks';
@@ -27,6 +28,7 @@ import { formatDisplayDate } from '@/lib/dates';
 const UPCOMING_LIMIT = 5;
 
 export default function TaskDetailScreen() {
+  const styles = useStyles();
   const { id } = useLocalSearchParams<{ id: string }>();
   const today = useToday();
   const { data: task, isLoading } = useTask(id);
@@ -149,6 +151,7 @@ function isCurrentOrUpcoming(today: string) {
 }
 
 function Detail({ label, value }: { label: string; value: string }) {
+  const styles = useStyles();
   return (
     <View style={styles.detailRow}>
       <Text style={styles.muted}>{label}</Text>
@@ -157,7 +160,7 @@ function Detail({ label, value }: { label: string; value: string }) {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((colors) => ({
   card: {
     backgroundColor: colors.surface,
     borderRadius: radius.lg,
@@ -172,4 +175,4 @@ const styles = StyleSheet.create({
   muted: { color: colors.textMuted },
   detailRow: { flexDirection: 'row', justifyContent: 'space-between', gap: spacing.md },
   historyRow: { color: colors.text, paddingVertical: spacing.xs },
-});
+}));

@@ -1,11 +1,14 @@
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Text, View } from 'react-native';
 
 import { userFacingMessage } from '@/api/errors';
-import { colors, fontSizes, fontWeights, spacing } from '@/constants/theme';
+import { fontSizes, fontWeights, spacing } from '@/constants/theme';
+import { createThemedStyles, useColors } from '@/features/appearance/theme';
 
 import { Button } from './Button';
 
 export function LoadingState({ label = 'Loading…' }: { label?: string }) {
+  const styles = useStyles();
+  const colors = useColors();
   return (
     <View style={styles.centered} accessibilityLabel={label}>
       <ActivityIndicator color={colors.primary} />
@@ -14,6 +17,7 @@ export function LoadingState({ label = 'Loading…' }: { label?: string }) {
 }
 
 export function EmptyState({ title, message }: { title: string; message?: string }) {
+  const styles = useStyles();
   return (
     <View style={styles.centered}>
       <Text style={styles.title}>{title}</Text>
@@ -23,6 +27,7 @@ export function EmptyState({ title, message }: { title: string; message?: string
 }
 
 export function ErrorMessage({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
+  const styles = useStyles();
   return (
     <View style={styles.centered} accessibilityRole="alert">
       <Text style={styles.errorText}>{userFacingMessage(error)}</Text>
@@ -31,7 +36,7 @@ export function ErrorMessage({ error, onRetry }: { error: unknown; onRetry?: () 
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((colors) => ({
   centered: {
     alignItems: 'center',
     justifyContent: 'center',
@@ -46,4 +51,4 @@ const styles = StyleSheet.create({
   },
   message: { color: colors.textMuted, textAlign: 'center' },
   errorText: { color: colors.danger, textAlign: 'center' },
-});
+}));

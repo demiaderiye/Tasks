@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 
 import { ApiError, userFacingMessage } from '@/api/errors';
 import type { Category } from '@/api/types';
@@ -11,13 +11,13 @@ import { TextField } from '@/components/TextField';
 import {
   borderWidths,
   CATEGORY_COLORS,
-  colors,
   fontSizes,
   fontWeights,
   radius,
   spacing,
   typography,
 } from '@/constants/theme';
+import { createThemedStyles } from '@/features/appearance/theme';
 import { useCategories, useCategoryActions } from '@/features/categories/hooks';
 
 interface Draft {
@@ -29,6 +29,7 @@ interface Draft {
 const EMPTY_DRAFT: Draft = { id: null, name: '', color: CATEGORY_COLORS[0] };
 
 export default function CategoriesScreen() {
+  const styles = useStyles();
   const categories = useCategories().data ?? [];
   const actions = useCategoryActions();
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
@@ -120,7 +121,7 @@ export default function CategoriesScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((colors) => ({
   hint: { color: colors.textMuted },
   editor: {
     gap: spacing.md,
@@ -147,4 +148,4 @@ const styles = StyleSheet.create({
   name: { color: colors.text, fontSize: fontSizes.lg },
   action: { color: colors.primary, fontWeight: fontWeights.semibold },
   danger: { color: colors.danger },
-});
+}));

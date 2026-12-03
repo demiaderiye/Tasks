@@ -1,6 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useController, useForm, useWatch, type Control } from 'react-hook-form';
-import { StyleSheet, Switch, Text, View } from 'react-native';
+import { Switch, Text, View } from 'react-native';
 
 import type { Category } from '@/api/types';
 import { Button } from '@/components/Button';
@@ -18,7 +18,8 @@ import {
   REMINDER_REPEAT_OPTIONS,
   WEEKDAY_SHORT_LABELS,
 } from '@/constants/tasks';
-import { colors, fontSizes, fontWeights, spacing } from '@/constants/theme';
+import { fontSizes, fontWeights, spacing } from '@/constants/theme';
+import { createThemedStyles } from '@/features/appearance/theme';
 
 import { taskFormSchema, type TaskFormValues } from '../taskDraft';
 
@@ -58,6 +59,7 @@ export function TaskForm({
   submitting,
   onSubmit,
 }: TaskFormProps) {
+  const styles = useStyles();
   const { control, handleSubmit } = useForm<TaskFormValues>({
     defaultValues: initialValues,
     resolver: zodResolver(taskFormSchema),
@@ -153,6 +155,7 @@ function RecurrenceFields({ control }: { control: Control<TaskFormValues> }) {
 }
 
 function ReminderFields({ control }: { control: Control<TaskFormValues> }) {
+  const styles = useStyles();
   const reminderTime = useWatch({ control, name: 'reminderTime' });
   const repeat = useController({ control, name: 'repeatReminder' });
   const interval = useController({ control, name: 'repeatIntervalMinutes' });
@@ -281,7 +284,7 @@ function DateField({
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((colors) => ({
   form: { gap: spacing.lg },
   section: {
     color: colors.text,
@@ -292,4 +295,4 @@ const styles = StyleSheet.create({
   hint: { color: colors.textMuted, fontSize: fontSizes.sm },
   switchRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   switchLabel: { color: colors.text, fontWeight: fontWeights.semibold, flex: 1 },
-});
+}));

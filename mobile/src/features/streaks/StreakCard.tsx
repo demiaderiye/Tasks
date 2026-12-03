@@ -1,7 +1,8 @@
-import { StyleSheet, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
 
 import type { StreakStatus } from '@/api/types';
-import { borderWidths, colors, fontSizes, fontWeights, radius, spacing } from '@/constants/theme';
+import { borderWidths, fontSizes, fontWeights, radius, spacing } from '@/constants/theme';
+import { createThemedStyles } from '@/features/appearance/theme';
 
 import { describeDailyStreak } from './format';
 
@@ -13,6 +14,7 @@ interface StreakCardProps {
 
 /** Current and longest streak (both computed by the server). */
 export function StreakCard({ title, status, describe }: StreakCardProps) {
+  const styles = useStyles();
   const summary = `${title}: ${describe(status)}. Longest ${status.longest}.`;
   return (
     <View style={styles.card} accessible accessibilityLabel={summary}>
@@ -27,7 +29,7 @@ export function DailyStreakCard({ status }: { status: StreakStatus }) {
   return <StreakCard title="Daily streak" status={status} describe={describeDailyStreak} />;
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((colors) => ({
   card: {
     backgroundColor: colors.surface,
     borderWidth: borderWidths.thin,
@@ -39,4 +41,4 @@ const styles = StyleSheet.create({
   title: { color: colors.textMuted, fontWeight: fontWeights.semibold, fontSize: fontSizes.sm },
   value: { color: colors.text, fontWeight: fontWeights.bold, fontSize: fontSizes.xxl },
   muted: { color: colors.textMuted, fontSize: fontSizes.sm },
-});
+}));

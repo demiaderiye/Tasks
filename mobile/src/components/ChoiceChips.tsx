@@ -1,14 +1,7 @@
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, Text, View } from 'react-native';
 
-import {
-  borderWidths,
-  colors,
-  fontSizes,
-  fontWeights,
-  opacity,
-  radius,
-  spacing,
-} from '@/constants/theme';
+import { borderWidths, fontSizes, fontWeights, opacity, radius, spacing } from '@/constants/theme';
+import { createThemedStyles } from '@/features/appearance/theme';
 
 export interface ChoiceOption<Value> {
   value: Value;
@@ -36,6 +29,7 @@ export function ChoiceChips<Value extends string | number | null>({
   disabled = false,
   scrollable = false,
 }: ChoiceChipsProps<Value>) {
+  const styles = useStyles();
   const chips = options.map((option) => {
     const selected = isSelected(option.value);
     return (
@@ -66,7 +60,7 @@ export function ChoiceChips<Value extends string | number | null>({
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((colors) => ({
   container: { gap: spacing.xs },
   label: { color: colors.text, fontWeight: fontWeights.semibold },
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
@@ -84,4 +78,4 @@ const styles = StyleSheet.create({
   chipTextSelected: { color: colors.primaryText, fontWeight: fontWeights.semibold },
   disabled: { opacity: opacity.disabled },
   error: { color: colors.danger, fontSize: fontSizes.sm },
-});
+}));

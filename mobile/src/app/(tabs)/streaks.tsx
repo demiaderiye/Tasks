@@ -1,19 +1,24 @@
 import { router } from 'expo-router';
-import { Pressable, RefreshControl, StyleSheet, Text } from 'react-native';
+import { Pressable, Text } from 'react-native';
 
 import { EmptyState, ErrorMessage, LoadingState } from '@/components/StatusViews';
 import { Screen } from '@/components/Screen';
-import { colors, opacity, spacing, typography } from '@/constants/theme';
+import { ThemedRefreshControl } from '@/components/ThemedRefreshControl';
+import { opacity, spacing, typography } from '@/constants/theme';
+import { createThemedStyles } from '@/features/appearance/theme';
 import { describeTaskStreak } from '@/features/streaks/format';
 import { useStreaks } from '@/features/streaks/hooks';
 import { DailyStreakCard, StreakCard } from '@/features/streaks/StreakCard';
 
 export default function StreaksScreen() {
+  const styles = useStyles();
   const { data, isLoading, isRefetching, error, refetch } = useStreaks();
 
   return (
     <Screen
-      refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={() => void refetch()} />}
+      refreshControl={
+        <ThemedRefreshControl refreshing={isRefetching} onRefresh={() => void refetch()} />
+      }
     >
       {isLoading ? <LoadingState /> : null}
       {error ? <ErrorMessage error={error} onRetry={() => void refetch()} /> : null}
@@ -49,8 +54,8 @@ export default function StreaksScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((colors) => ({
   section: { ...typography.heading, color: colors.text, marginTop: spacing.sm },
   muted: { color: colors.textMuted },
   pressed: { opacity: opacity.pressed },
-});
+}));

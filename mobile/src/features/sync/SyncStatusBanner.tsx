@@ -1,11 +1,13 @@
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 
-import { borderWidths, colors, fontSizes, fontWeights, radius, spacing } from '@/constants/theme';
+import { borderWidths, fontSizes, fontWeights, radius, spacing } from '@/constants/theme';
+import { createThemedStyles } from '@/features/appearance/theme';
 
 import { useSyncStore } from './syncStore';
 
 /** Offline / pending-changes state plus notices about conflicts and rejected changes. */
 export function SyncStatusBanner() {
+  const styles = useStyles();
   const { isOffline, pendingCount, notices, dismissNotices } = useSyncStore();
 
   if (!isOffline && pendingCount === 0 && notices.length === 0) return null;
@@ -34,7 +36,7 @@ export function SyncStatusBanner() {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((colors) => ({
   container: {
     backgroundColor: colors.warningSurface,
     borderColor: colors.warningBorder,
@@ -46,4 +48,4 @@ const styles = StyleSheet.create({
   text: { color: colors.text, fontSize: fontSizes.sm },
   notice: { color: colors.warning },
   dismiss: { color: colors.primary, fontWeight: fontWeights.semibold, marginTop: spacing.xs },
-});
+}));

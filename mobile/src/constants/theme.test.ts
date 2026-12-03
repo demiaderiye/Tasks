@@ -8,6 +8,8 @@ import { describe, expect, it } from '@jest/globals';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 
+import { palettes, type ColorScheme, type ColorToken } from './theme';
+
 const SRC = path.resolve(__dirname, '..');
 const ALLOWED = new Set([path.join(SRC, 'constants', 'theme.ts')]);
 
@@ -44,5 +46,44 @@ describe('design tokens', () => {
     );
 
     expect(offenders).toEqual([]);
+  });
+});
+
+/** WCAG relative luminance of a #RRGGBB color. */
+function luminance(hex: string): number {
+  const [r = 0, g = 0, b = 0] = [1, 3, 5].map((start) => {
+    const channel = parseInt(hex.slice(start, start + 2), 16) / 255;
+    return channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contrast(foreground: string, background: string): number {
+  const [lighter, darker] = [luminance(foreground), luminance(background)].sort((a, b) => b - a);
+  return ((lighter ?? 0) + 0.05) / ((darker ?? 0) + 0.05);
+}
+
+// Text roles and the surfaces they are drawn on (WCAG AA for normal text: 4.5:1).
+const READABLE_PAIRS: readonly [ColorToken, ColorToken][] = [
+  ...(['text', 'textMuted', 'primary', 'danger', 'success', 'warning'] as const).flatMap(
+    (foreground) =>
+      (['background', 'surface'] as const).map((background): [ColorToken, ColorToken] => [
+        foreground,
+        background,
+      ]),
+  ),
+  ['text', 'chip'],
+  ['primary', 'chip'],
+  ['text', 'warningSurface'],
+  ['warning', 'warningSurface'],
+  ['primaryText', 'primary'],
+  ['primaryText', 'danger'],
+  ['primaryText', 'success'],
+];
+
+describe.each(Object.keys(palettes) as ColorScheme[])('%s palette', (scheme) => {
+  it.each(READABLE_PAIRS)('keeps %s readable on %s', (foreground, background) => {
+    const palette = palettes[scheme];
+    expect(contrast(palette[foreground], palette[background])).toBeGreaterThanOrEqual(4.5);
   });
 });

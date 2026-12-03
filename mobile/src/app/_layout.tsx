@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
-import { Stack } from 'expo-router';
+import { Stack, ThemeProvider } from 'expo-router';
 import { SQLiteProvider } from 'expo-sqlite';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
@@ -8,7 +8,9 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { setAuthFailureHandler } from '@/api/client';
 import { ApiError } from '@/api/errors';
 import { LoadingState } from '@/components/StatusViews';
-import { colors } from '@/constants/theme';
+import { NAVIGATION_THEMES } from '@/features/appearance/navigationTheme';
+import { useActiveColorScheme, useColors } from '@/features/appearance/theme';
+import { applyThemePreference, loadThemePreference } from '@/features/appearance/themePreference';
 import { expireSession } from '@/features/auth/session';
 import { useSessionStore } from '@/features/auth/sessionStore';
 import { configureNotificationPresentation } from '@/features/reminders/reminderScheduler';
@@ -17,6 +19,8 @@ import { useSyncCoordinator } from '@/features/sync/useSyncCoordinator';
 import { DATABASE_NAME, migrateDatabase } from '@/storage/database';
 
 configureNotificationPresentation();
+// Before the first render, so the stored theme is used from the first frame.
+applyThemePreference(loadThemePreference());
 
 function createQueryClient() {
   return new QueryClient({
@@ -35,12 +39,15 @@ function createQueryClient() {
 
 export default function RootLayout() {
   const [queryClient] = useState(createQueryClient);
+  const scheme = useActiveColorScheme();
   return (
     <SafeAreaProvider>
       <SQLiteProvider databaseName={DATABASE_NAME} onInit={migrateDatabase}>
         <QueryClientProvider client={queryClient}>
-          <StatusBar style="dark" />
-          <SessionNavigator />
+          <ThemeProvider value={NAVIGATION_THEMES[scheme]}>
+            <StatusBar style="auto" />
+            <SessionNavigator />
+          </ThemeProvider>
         </QueryClientProvider>
       </SQLiteProvider>
     </SafeAreaProvider>
@@ -50,6 +57,7 @@ export default function RootLayout() {
 function SessionNavigator() {
   const status = useSessionStore((state) => state.status);
   const queryClient = useQueryClient();
+  const colors = useColors();
 
   useEffect(() => {
     setAuthFailureHandler(() => void expireSession(queryClient));

@@ -1,9 +1,10 @@
 import { Link } from 'expo-router';
-import { StyleSheet, Text } from 'react-native';
+import { Text } from 'react-native';
 import { z } from 'zod';
 
 import { Screen } from '@/components/Screen';
-import { colors, fontWeights, spacing, typography } from '@/constants/theme';
+import { fontWeights, spacing, typography } from '@/constants/theme';
+import { createThemedStyles } from '@/features/appearance/theme';
 import { AuthForm } from '@/features/auth/components/AuthForm';
 import { useLogin } from '@/features/auth/hooks';
 
@@ -13,6 +14,7 @@ const loginSchema = z.object({
 });
 
 export default function LoginScreen() {
+  const styles = useStyles();
   const login = useLogin();
   return (
     <Screen edges={['top', 'bottom']}>
@@ -35,7 +37,7 @@ export default function LoginScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((colors) => ({
   title: { ...typography.title, color: colors.text, marginTop: spacing.xl },
   subtitle: { color: colors.textMuted, marginBottom: spacing.lg },
   link: {
@@ -44,4 +46,4 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     padding: spacing.md,
   },
-});
+}));

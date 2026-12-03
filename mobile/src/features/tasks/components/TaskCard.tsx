@@ -1,17 +1,10 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 
 import type { Priority } from '@/api/types';
 import { PRIORITY_LABELS } from '@/constants/tasks';
-import {
-  borderWidths,
-  colors,
-  fontSizes,
-  fontWeights,
-  opacity,
-  radius,
-  spacing,
-} from '@/constants/theme';
+import { borderWidths, fontSizes, fontWeights, opacity, radius, spacing } from '@/constants/theme';
+import { createThemedStyles, useColors } from '@/features/appearance/theme';
 
 export interface CompletionControl {
   checked: boolean;
@@ -41,6 +34,8 @@ export function TaskCard({
   completion,
   onPress,
 }: TaskCardProps) {
+  const styles = useStyles();
+  const colors = useColors();
   return (
     <Pressable
       accessibilityRole="button"
@@ -76,14 +71,14 @@ export function TaskCard({
         <View style={styles.metaRow}>
           <Text style={styles.meta}>{PRIORITY_LABELS[priority]}</Text>
           <Text style={styles.meta}>{'◆'.repeat(difficulty)}</Text>
-          {badge ? <Text style={[styles.badge, badgeTones[badge.tone]]}>{badge.label}</Text> : null}
+          {badge ? <Text style={[styles.badge, styles[badge.tone]]}>{badge.label}</Text> : null}
         </View>
       </View>
     </Pressable>
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((colors) => ({
   card: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -104,10 +99,8 @@ const styles = StyleSheet.create({
   metaRow: { flexDirection: 'row', gap: spacing.md, marginTop: spacing.xxs, alignItems: 'center' },
   meta: { color: colors.textMuted, fontSize: fontSizes.xs },
   badge: { fontSize: fontSizes.xs, fontWeight: fontWeights.semibold },
-});
-
-const badgeTones = StyleSheet.create({
+  // Badge tones.
   neutral: { color: colors.textMuted },
   warning: { color: colors.warning },
   success: { color: colors.success },
-});
+}));
