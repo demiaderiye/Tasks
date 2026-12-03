@@ -41,7 +41,7 @@ app):
   to before. Its `-shm` index changed: the emulator restored a snapshot in which the RPG
   app's own process was running, and that process touched it (logcat).
 
-Not verified: the documented RPG data copy procedure (no data was copied); iOS.
+Not verified: iOS. (No RPG data is transferred, by the owner's decision.)
 
 CI on GitHub: PR #1 added manual runs (`workflow_dispatch`) to both workflows and was
 merged into `main` as `655e978`. Both workflows passed on the PR and again on `main`:
@@ -57,9 +57,25 @@ backend 235 tests on PostgreSQL, mobile 68 (docs/standalone-split.md §6).
 | 4 | Docs: setup and roles (docs/development.md), CI results and audit (docs/standalone-split.md §6–7) | Done | — |
 
 Existing local volumes need the one-time upgrade in docs/development.md ("Upgrading a
-volume created before the API role existed"). The RPG database still holds a small
-amount of task data (2 users, 5 tasks, 10 completions). It was not copied and awaits
-the owner's decision.
+volume created before the API role existed"). Merged as PR #2 (`1f65c8f`); backend
+(235 tests) and mobile (68) CI passed on `main`. The RPG database's small amount of task
+data (2 users, 5 tasks, 10 completions) is development data and, by the owner's decision
+(2026-12-02), is not transferred.
+
+### Legacy occurrence removal (2026-12-03, branch `chore/remove-legacy-occurrences`)
+
+| # | Increment | Status | Verification |
+|---|---|---|---|
+| 1 | Re-audit: 0 legacy rows, 0 linked completions, 0 stored sync operations using `occurrence_id`; the app sends only keys | Done | docs/standalone-split.md §8 |
+| 2 | Backend: `LegacyTaskOccurrence`, `TaskCompletion.legacy_occurrence`, `occurrence_id` (task create and sync) and the UUID fallback removed; `OccurrenceKey.parse` raises `invalid_occurrence_key` (400); `create_task(..., task_id=)` replaces the one-field `ClientIdentifiers` | Done | `test_completion.py`, `test_sync.py`, `test_tasks_api.py` |
+| 3 | Migration `tasks.0009` (drop the column, then the table) | Done | `test_migrations.py`: fresh schema, 0008 → 0009 keeps every row of 7 models; restored backup rehearsal, then the local database: 9 tables identical (counts and hashes) |
+| 4 | Docs: CLAUDE.md, README, API, architecture, data model, setup (RPG copy procedure removed), standalone-split §8 | Done | — |
+
+Results (2026-12-03): backend **244 tests pass** (235 before; legacy-only tests replaced
+by key, rejection and migration tests), ruff/format/mypy strict clean, OpenAPI valid (18
+paths; only `occurrence_id` and the path description changed), no missing migrations,
+client definitions current. Mobile **68 tests pass**, tsc/ESLint/Prettier clean (no
+mobile behavior change; the SQLite migration history is unchanged).
 
 ## RPG history (before 2026-12-02)
 
@@ -106,7 +122,7 @@ revision removed until updated).
 
 Remaining legacy surface (remove once no old client remains): `LegacyTaskOccurrence`,
 `TaskCompletion.legacy_occurrence`, the `occurrence_id` alias on task create and in sync
-payloads.
+payloads. Removed 2026-12-03 (tasks 0009, see the standalone app section above).
 Dev DB migration (backup: pg_dump taken first): tasks 5, completions 6 (4 active), reward
 grants 4 (all linked), XP/gold 150/70, skill XP 75 — identical before and after;
 completion ids, timestamps and reopen states byte-identical.

@@ -27,30 +27,55 @@ def sync(client, operations=(), cursor=None):
 
 
 class TestOperations:
-    def test_old_client_offline_create_and_complete_by_occurrence_alias(self, auth_client, user):
-        # Pre-virtual clients invent an occurrence ID for a one-time task and complete it
-        # by that ID; the alias keeps those queued operations working.
-        task_id, occurrence_id = uuid.uuid4(), uuid.uuid4()
+    @pytest.mark.parametrize("due_date", [TODAY.isoformat(), None])
+    def test_offline_create_and_complete_by_derived_key(self, auth_client, user, due_date):
+        # What the app queues offline: it derives the new one-time task's occurrence key
+        # itself ("<task id>:<date>" or "<task id>:undated:1"), before any sync.
+        task_id = uuid.uuid4()
+        key = f"{task_id}:{due_date or 'undated:1'}"
+        batch = [
+            operation(
+                "task.create", {"id": str(task_id), "title": "Offline", "due_date": due_date}
+            ),
+            operation(
+                "occurrence.complete", {"occurrence_key": key, "completed_at": NOW.isoformat()}
+            ),
+        ]
+
+        body = sync(auth_client, batch)
+        replay = sync(auth_client, batch)
+
+        assert [r["status"] for r in body["results"]] == ["applied", "applied"]
+        assert body["results"][1]["entity"]["id"] == key
+        assert body["results"][1]["entity"]["state"] == "completed"
+        assert all(r["replayed"] for r in replay["results"])
+        completion = TaskCompletion.objects.get(task_id=task_id)
+        assert completion.source == CompletionSource.OFFLINE_SYNC
+        assert Task.objects.get(pk=task_id).user == user
+
+    def test_legacy_occurrence_reference_is_rejected(self, auth_client, user):
+        task = make_task(user, recurrence=daily(TODAY))
+        current_key = occurrence_of(task, TODAY).id
 
         body = sync(
             auth_client,
             [
-                operation(
-                    "task.create",
-                    {"id": str(task_id), "occurrence_id": str(occurrence_id), "title": "Offline"},
-                ),
-                operation(
-                    "occurrence.complete",
-                    {"occurrence_id": str(occurrence_id), "completed_at": NOW.isoformat()},
-                ),
+                # The removed alias field, even carrying a current key, is not accepted.
+                operation("occurrence.complete", {"occurrence_id": current_key}),
+                # A bare pre-virtual occurrence UUID in the current field.
+                operation("occurrence.complete", {"occurrence_key": str(uuid.uuid4())}),
+                operation("occurrence.reopen", {"occurrence_key": "not-a-key"}),
             ],
         )
 
-        assert [r["status"] for r in body["results"]] == ["applied", "applied"]
-        assert body["results"][1]["entity"]["state"] == "completed"
-        completion = TaskCompletion.objects.get(task_id=task_id)
-        assert completion.source == CompletionSource.OFFLINE_SYNC
-        assert Task.objects.get(pk=task_id).user == user
+        assert [r["status"] for r in body["results"]] == ["rejected"] * 3
+        assert [r["error"]["code"] for r in body["results"]] == [
+            "validation_error",
+            "invalid_occurrence_key",
+            "invalid_occurrence_key",
+        ]
+        assert "occurrence_key" in body["results"][0]["error"]["details"]
+        assert not TaskCompletion.objects.exists()
 
     def test_replayed_operation_is_not_applied_twice(self, auth_client, user):
         create = operation("task.create", {"title": "Once"})
@@ -187,7 +212,7 @@ class TestOperations:
         tomorrow = occurrence_of(task, TODAY + timedelta(days=1))
 
         body = sync(
-            auth_client, [operation("occurrence.complete", {"occurrence_id": str(tomorrow.id)})]
+            auth_client, [operation("occurrence.complete", {"occurrence_key": tomorrow.id})]
         )
 
         assert body["results"][0]["status"] == "rejected"
@@ -208,7 +233,7 @@ class TestOperations:
                         "changes": {"is_active": False},
                     },
                 ),
-                operation("occurrence.complete", {"occurrence_id": str(foreign_occurrence.id)}),
+                operation("occurrence.complete", {"occurrence_key": foreign_occurrence.id}),
                 operation("task.create", {"id": str(foreign.id), "title": "Hijack"}),
             ],
         )

@@ -31,7 +31,6 @@ from apps.tasks.occurrences import (
     OccurrenceKey,
     VirtualOccurrence,
     occurrence_for_key,
-    resolve_occurrence_key,
 )
 from apps.tasks.scheduling import local_today, timeline_for
 from apps.tasks.streaks import record_longest_streaks
@@ -40,7 +39,7 @@ from apps.tasks.timeline import Instance, TaskTimeline
 
 @dataclass(frozen=True)
 class CompletionRequest:
-    # A stable occurrence key, or a legacy occurrence UUID from an older client.
+    # A stable occurrence key ("<task id>:<instance>"), as the client sent it.
     occurrence: str
     source: CompletionSource = CompletionSource.ONLINE
     # When the user actually completed it (device time for offline). Defaults to now.
@@ -63,7 +62,7 @@ class ReopenResult:
 
 def complete_occurrence(user: User, request: CompletionRequest) -> CompletionResult:
     with transaction.atomic():
-        key = resolve_occurrence_key(user, request.occurrence)
+        key = OccurrenceKey.parse(request.occurrence)
         task = _lock_owned_task(user, key)
         timeline = timeline_for(task)
         now = timezone.now()
@@ -95,7 +94,7 @@ def complete_occurrence(user: User, request: CompletionRequest) -> CompletionRes
 
 def reopen_occurrence(user: User, occurrence: str) -> ReopenResult:
     with transaction.atomic():
-        key = resolve_occurrence_key(user, occurrence)
+        key = OccurrenceKey.parse(occurrence)
         task = _lock_owned_task(user, key)
         timeline = timeline_for(task)
         instance = timeline.find(key.instance)

@@ -8,7 +8,7 @@ import time_machine
 from django.db import IntegrityError, transaction
 
 from apps.tasks.completion import CompletionRequest, complete_occurrence
-from apps.tasks.models import LegacyTaskOccurrence, Task, TaskCompletion, TaskSchedule
+from apps.tasks.models import Task, TaskCompletion, TaskSchedule
 from apps.tasks.occurrences import occurrences_between
 from apps.tasks.scheduling import compute_due_at, local_today, timeline_for
 from apps.tasks.services import TaskInput, recurrence_input_from_schedule, update_task
@@ -50,7 +50,7 @@ class TestVirtualOccurrences:
 
         # Never fabricates past occurrences before the schedule existed.
         assert found == [TODAY, TODAY + timedelta(days=1), TODAY + timedelta(days=2)]
-        assert not LegacyTaskOccurrence.objects.exists()
+        assert TaskSchedule.objects.count() == 1  # occurrences are computed, never stored
 
     def test_future_start_and_end_dates_are_respected(self, user):
         start = TODAY + timedelta(days=5)
@@ -78,7 +78,7 @@ class TestVirtualOccurrences:
 
         assert len(found) == 366
         assert len({o.id for o in found}) == 366  # no duplicate virtual occurrences
-        assert not LegacyTaskOccurrence.objects.exists()
+        assert TaskSchedule.objects.count() == 1  # occurrences are computed, never stored
 
 
 class TestScheduleVersions:

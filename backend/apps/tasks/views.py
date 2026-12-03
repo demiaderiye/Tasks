@@ -15,7 +15,7 @@ from apps.core.pagination import StandardPagination
 from apps.tasks.completion import CompletionRequest, complete_occurrence, reopen_occurrence
 from apps.tasks.filters import TaskFilter
 from apps.tasks.models import Task, TaskCategory
-from apps.tasks.occurrences import VirtualOccurrence, occurrence_for_key, resolve_occurrence_key
+from apps.tasks.occurrences import OccurrenceKey, VirtualOccurrence, occurrence_for_key
 from apps.tasks.scheduling import user_today
 from apps.tasks.selectors import (
     owned_categories,
@@ -39,14 +39,11 @@ from apps.tasks.services import create_task, delete_category, set_task_archived,
 from apps.tasks.streaks import streak_summary
 
 UUID_PATTERN = "[0-9a-fA-F-]{36}"
-# A stable occurrence key ("<task uuid>:<YYYY-MM-DD | undated:n>") or a legacy occurrence
-# UUID that older clients still hold.
-OCCURRENCE_ID_PATTERN = r"[0-9a-fA-F-]{36}(?::[0-9a-z:-]+)?"
 OCCURRENCE_ID_PARAMETER = OpenApiParameter(
     "id",
     str,
     OpenApiParameter.PATH,
-    description="Stable occurrence key, or a legacy occurrence UUID.",
+    description="Stable occurrence key: '<task id>:<YYYY-MM-DD>' or '<task id>:undated:<n>'.",
 )
 # PUT is omitted everywhere: PATCH is the single update path, which keeps offline
 # merge semantics (partial updates) consistent between REST and sync.
@@ -97,7 +94,9 @@ class TaskViewSet(
         serializer = TaskSerializer(data=request.data, context=self.get_serializer_context())
         serializer.is_valid(raise_exception=True)
         task = create_task(
-            authenticated_user(request), serializer.to_task_input(), serializer.client_identifiers()
+            authenticated_user(request),
+            serializer.to_task_input(),
+            task_id=serializer.validated_data.get("id"),
         )
         return Response(
             self.get_serializer(self._reload(task)).data, status=status.HTTP_201_CREATED
@@ -141,14 +140,16 @@ class OccurrenceViewSet(viewsets.ViewSet):
     """Occurrences are virtual (computed from schedule versions), so there is no
     queryset: each request expands the relevant timeline and merges completions."""
 
-    lookup_value_regex = OCCURRENCE_ID_PATTERN
+    # No lookup_value_regex: the router's default pattern lets every ID reach
+    # OccurrenceKey.parse, the single validator, so a malformed one (e.g. a bare
+    # pre-virtual occurrence UUID) gets a 400 invalid_occurrence_key envelope, not a 404.
 
     def _context(self, request: Request) -> dict[str, Any]:
         return {"request": request, "today": user_today(authenticated_user(request))}
 
     def _occurrence(self, request: Request, raw_id: str) -> VirtualOccurrence:
         user = authenticated_user(request)
-        key = resolve_occurrence_key(user, raw_id)
+        key = OccurrenceKey.parse(raw_id)
         task = owned_tasks(user).filter(pk=key.task_id).first()
         occurrence = None if task is None else occurrence_for_key(task, key, user_today(user))
         if occurrence is None:

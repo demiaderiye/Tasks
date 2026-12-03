@@ -13,7 +13,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.accounts.models import User
-from apps.tasks.models import LegacyTaskOccurrence, Task, TaskCategory, TaskSchedule
+from apps.tasks.models import Task, TaskCategory, TaskSchedule
 from apps.tasks.recurrence import Frequency
 from apps.tasks.scheduling import user_today
 from apps.tasks.timeline import ScheduleKind
@@ -45,16 +45,6 @@ class TaskInput:
     reminder_repeat_interval_minutes: int | None = None
 
 
-@dataclass(frozen=True)
-class ClientIdentifiers:
-    """IDs generated on the device so offline-created rows keep their identity."""
-
-    task_id: UUID | None = None
-    # Old clients only (before virtual occurrences): the ID they gave the one-time
-    # task's occurrence, which they later send to complete it. Stored as a legacy alias.
-    occurrence_id: UUID | None = None
-
-
 def recurrence_input_from_schedule(schedule: TaskSchedule) -> RecurrenceInput | None:
     if schedule.kind != ScheduleKind.RECURRING:
         return None
@@ -71,22 +61,16 @@ def recurrence_input_from_schedule(schedule: TaskSchedule) -> RecurrenceInput | 
 
 
 @transaction.atomic
-def create_task(
-    user: User, task_input: TaskInput, client_ids: ClientIdentifiers | None = None
-) -> Task:
-    ids = client_ids or ClientIdentifiers()
+def create_task(user: User, task_input: TaskInput, *, task_id: UUID | None = None) -> Task:
+    """``task_id`` is the ID a device generated offline, so the task keeps its identity."""
     task = Task(user=user)
-    if ids.task_id is not None:
-        task.id = ids.task_id
+    if task_id is not None:
+        task.id = task_id
     _assign_fields(task, task_input)
     # force_insert: a client-supplied ID that already exists must fail loudly (409),
     # never silently update someone's existing row.
     task.save(force_insert=True)
     _add_schedule_version(task, task_input, version=1, effective_from=user_today(user))
-    if ids.occurrence_id is not None and task_input.recurrence is None:
-        LegacyTaskOccurrence.objects.create(
-            id=ids.occurrence_id, task=task, scheduled_for=task_input.due_date
-        )
     return task
 
 

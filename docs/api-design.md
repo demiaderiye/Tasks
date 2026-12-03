@@ -9,7 +9,7 @@ Live OpenAPI schema: `GET /api/v1/schema/` · Swagger UI: `/api/v1/docs/`.
 - **Errors** always use one envelope:
   `{"error": {"code": "...", "message": "...", "details": {...}}}`.
   `validation_error` details map field → messages. Domain codes include
-  `invalid_completed_at`, `occurrence_upcoming`,
+  `invalid_completed_at`, `invalid_occurrence_key`, `occurrence_upcoming`,
   `occurrence_missed`, `occurrence_cancelled`, `task_archived`, `conflict`, `invalid_token`.
 - **Pagination** (lists): `?page=` / `?page_size=` (default 50, max 200) →
   `{count, next, previous, results}`.
@@ -59,8 +59,9 @@ Live OpenAPI schema: `GET /api/v1/schema/` · Swagger UI: `/api/v1/docs/`.
 `recurrence: null` = one-time task (use `due_date`). Recurring tasks must not send
 `due_date`. The schedule fields describe the current schedule version
 (`schedule_version`); changing any of them, including switching between one-time and
-recurring, appends a version effective from today (docs/architecture.md §3). `occurrence_id`
-on create is deprecated (accepted from older clients as an alias).
+recurring, appends a version effective from today (docs/architecture.md §3). A client may
+send its own `id` (offline creation); a one-time task's occurrence key then follows from it
+(`"<id>:<due_date>"` or `"<id>:undated:1"`).
 
 **Reminders:** `reminder_time` is a local time of day applied to each occurrence's date
 (task timezone); one-time tasks need a `due_date` for it. `reminder_repeat_interval_minutes`
@@ -71,7 +72,9 @@ these settings; devices schedule the notifications.
 
 `{id, task, scheduled_for, due_at, is_cancelled, state, schedule_version, completion_id, completed_at, updated_at}`.
 Occurrences are virtual: `id` is the stable key `"<task id>:<YYYY-MM-DD | undated:n>"`,
-used in `/occurrences/{id}/...` (a legacy occurrence UUID is also accepted there).
+used in `/occurrences/{id}/...`. Anything else, including a bare occurrence UUID from before
+virtual occurrences, is a 400 `invalid_occurrence_key`; a well-formed key of an unknown or
+foreign task is a 404.
 `is_cancelled` is always `false`. `state` ∈ `completed, upcoming, due_today, unscheduled,
 overdue, missed` (see docs/architecture.md §3). History entries carry `occurrence` (key),
 `scheduled_for` and `schedule_version` recorded at completion time.
@@ -95,8 +98,8 @@ Request:
 }
 ```
 
-`occurrence_id` (a legacy occurrence UUID, or a key) is still accepted in place of
-`occurrence_key` for older builds.
+`occurrence_key` is required for occurrence operations; a malformed one is rejected with
+`invalid_occurrence_key`. The `occurrence_id` alias of older builds was removed (tasks 0009).
 
 Response: `{results[], changes: {categories[], tasks[], occurrences[],
 replaced_occurrence_tasks[]}, cursor}`; clients drop their non-pending occurrences of the

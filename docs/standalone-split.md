@@ -4,6 +4,10 @@ This repository started as a clone of the Task RPG project (tag `pre-task-app-sp
 commit `e4f1d57`, 2026-12-02) and is now a standalone task-management app. The RPG
 project lives on unchanged in its own repository; nothing here pushes to it.
 
+The split is permanent. This app is independent of the RPG application, none of the RPG
+database's development data is transferred, and the RPG repository and database are
+preserved untouched for that project's own future development.
+
 ## 1. Audit (2026-12-02, before any functional change)
 
 ### Repository and environment
@@ -48,7 +52,7 @@ PostgreSQL volume, the untracked `docs/Attributes.md` (RPG design notes), `backe
 | **Preserve** | accounts (register, JWT login/refresh/logout, profile, timezone, notification settings); categories; task CRUD, archive/restore, priority, difficulty, description, due date/time; recurrence (daily/weekly/monthly, interval, end date), versioned schedules, virtual occurrences, one-time ⇄ recurring conversion; completion/reopen with history; Today/overdue/upcoming; list filters; reminders (local notifications); offline SQLite cache, outbox, idempotent sync, conflict handling, change feed; error envelope, pagination, generated client definitions |
 | **Remove** | `apps.progression` entirely: characters, classes, appearance, attributes, skills, XP, levels, gold, reward ledger, rulesets, inventory, items, equipment, chests, return bonus, streak milestones, category → skill mapping, catalog, palette, `backfill_class_outfits`, appearance manifest. Mobile: Hero tab, `character/*` routes, `features/character`, character art (621 files, 13.4 MB), art generator and config, `constants/progression.ts`, `useReducedMotion` (only the level-up banner used it), RPG theme tokens |
 | **Refactor** | Streaks → `apps.tasks` (rules, evaluation, user-keyed `StreakRecord`, `/streaks/` endpoint); completion calls the streak update directly (the event module loses its only consumer); `rewards` removed from completion/reopen/sync responses; Today and task details show streaks to everyone; categories lose the skill picker; client definitions drop character/attribute constants |
-| **Investigate** | `LegacyTaskOccurrence` and the `occurrence_id` alias (task-domain legacy for old clients, **kept**: not RPG); `ProgressBar` (also used by Today's progress summary, **kept**); `README.md` encoding (UTF-16) |
+| **Investigate** | `LegacyTaskOccurrence` and the `occurrence_id` alias (task-domain legacy for old clients, **kept** at the split: not RPG; removed later, §8); `ProgressBar` (also used by Today's progress summary, **kept**); `README.md` encoding (UTF-16) |
 
 ### Baseline (fresh clone, isolated `task_app` database)
 
@@ -71,12 +75,12 @@ out CRLF and Prettier fails on every file. Fixed with `.gitattributes`
 | Clone, don't fork in place | The RPG repository keeps its history, remote and working tree untouched (its untracked `docs/Attributes.md` included). The clone never had a remote pointing at the RPG repository, so nothing here can be pushed to it. |
 | Keep the migration history; retire RPG tables with a forward migration | No task migration depends on `progression`, so no reset is needed. `tasks.0008` drops the `progression_*` tables only where they exist (a database copied from the RPG project); on a fresh database it does nothing. No history was rewritten. |
 | Streaks become a task feature for every user | Current streaks never needed RPG data. Longest runs move from character-keyed to user-keyed `StreakRecord`s and are raised in the completion transaction. **Behavior change:** users without a character previously saw no streaks; now everyone does. Milestone gold was removed with gold. |
-| Carry longest streaks over from a copied RPG database | 0008 keeps each user's best value per streak, so achievements survive if data is ever copied (docs/development.md). Characters, rewards and items are not carried over. |
+| Carry longest streaks over from a copied RPG database | 0008 keeps each user's best value per streak on a database copied from the RPG project (tested in `test_migrations.py`). Characters, rewards and items would not be carried over. No copy was made ("No data transferred"). |
 | Remove the completion event module | Its only consumer was progression. Completion now calls the streak update directly; a future consumer would reintroduce a contract (§5) instead of an unused one being kept. |
 | Keep difficulty | It is a user-facing planning field (shown on tasks, filterable); only its reward meaning was RPG. |
 | Separate ports, volume and database | 5434/8001 and Compose project `task-app` let both projects run side by side without touching each other's data. Separate containers were chosen over one shared server with two databases, so neither project's admin role can reach the other's data (§7). |
 | Keep the database name `task_app` | `task_app_only` was considered. The name adds no isolation, since the cluster is already separate, and renaming would orphan existing local volumes and every documented command. |
-| No data copied | Copying the RPG database needs the data owner's go-ahead; the procedure is documented instead. |
+| No data transferred | The owner decided on 2026-12-02 that the RPG database holds development data only (§7). Nothing is transferred, and the copy procedure was removed from the docs. |
 | Productivity UI scope | Today already shows today's and overdue tasks, progress and the daily streak; a Streaks tab replaces the Hero tab. An "Upcoming" list and a weekly completion rate have no existing query or data, so they are listed as future enhancements rather than built. |
 | `README.md` re-encoded as UTF-8 | It was UTF-16, which git treats as binary; the rewrite made it diffable. |
 
@@ -230,6 +234,30 @@ Counts read from the same throwaway copy (no row contents were read): 2 users, 1
 category, 5 tasks, 7 schedule versions, 10 completions (7 active), 65 legacy
 occurrences, 20 sync operations, 3 character-keyed streak records. Its last completion
 was on 2026-11-16 and both accounts were created on 2026-11-12, which suggests
-development data. Nothing was copied. If the owner wants it, the procedure is in
-docs/development.md ("Copying data from the RPG project"). It keeps IDs, relationships
-and completion history, and it carries longest streaks over through `tasks.0008`.
+development data. **Decision (owner, 2026-12-02): it is not transferred.** The RPG
+database and repository stay as they are.
+
+## 8. Legacy occurrence removal (2026-12-03)
+
+`LegacyTaskOccurrence` held the frozen materialized-occurrence rows (tasks 0005) so that
+builds from before virtual occurrences could still use their old occurrence UUIDs. Audit
+before removal:
+
+| Question | Finding |
+|---|---|
+| Rows in the standalone database | 0 |
+| Completions linked to one | 0 (`TaskCompletion.legacy_occurrence` was optional) |
+| Stored sync operations using `occurrence_id` | 0 |
+| Current mobile app | Sends only `occurrence_key`; derives a new one-time task's key itself |
+| Clients that could hold old UUIDs | None: every install of `com.taskapp.app` started on the key-based SQLite schema (v3 or later), and no RPG data is transferred |
+
+Removed: the model and its admin, the completion's link column (migration `tasks.0009`),
+`occurrence_id` on task creation and in sync payloads, and the UUID fallback that resolved
+occurrence IDs. Stable keys (`"<task id>:<YYYY-MM-DD>"`, `"<task id>:undated:<n>"`) are the
+only supported occurrence identity; anything else is a 400 `invalid_occurrence_key`.
+Migrations 0001–0008 and the mobile SQLite migrations are unchanged history.
+
+Verified with a restored copy of the local database before applying it locally: every
+preserved table (users, settings, categories, tasks, schedule versions, completions,
+streak records, sync records, tokens) had identical row counts and content hashes before
+and after 0009, and every active completion still resolves by its key.

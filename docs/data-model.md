@@ -9,7 +9,6 @@ User 1─* TaskCategory
 User 1─* Task *─0..1 TaskCategory          (SET NULL on category delete)
 Task 1─* TaskSchedule                      (ordered versions, exactly one current)
 Task 1─* TaskCompletion *─1 TaskSchedule   (append-only; version that generated it)
-Task 1─* LegacyTaskOccurrence              (frozen pre-refactor rows, old-ID resolution)
 Occurrences are virtual: computed from schedule versions, never stored.
 User 1─* StreakRecord *─0..1 Task          (longest run per streak; current is derived)
 User 1─* SyncOperation                     (idempotency log)
@@ -29,8 +28,7 @@ User 1─* SyncOperation                     (idempotency log)
 | `TaskCategory` | `user`, `name`, `color` (`#RRGGBB`) | Unique `(user, lower(name))`; check color regex. |
 | `Task` | `user`, `category?`, `title`, `description`, `priority` (1–4), `difficulty` (1–5), `reminder_time?`, `reminder_repeat_interval_minutes?`, `is_active` | Checks: difficulty range, priority values, non-empty title, repeat interval only with a reminder time and within 5–240 min. Indexes `(user, is_active)`, `(user, updated_at)`. The API's `due_date`/`due_time`/`timezone`/`recurrence` describe the current schedule version. |
 | `TaskSchedule` | `task`, `version`, `kind` (`one_time`/`recurring`), `timezone`, `due_time?`, `due_date?` (one-time), `frequency`/`interval`/`weekdays[]`/`month_day?`/`start_date`/`end_date?` (recurring), `effective_from`, `effective_until?`, `created_at` | Unique `(task, version)`; partial unique `(task) WHERE effective_until IS NULL` (one current); **exclusion constraint**: `daterange(effective_from, effective_until, '[)')` never overlaps per task (btree_gist); fields must match kind; interval 1–99, end ≥ start, weekly weekdays, monthly day. Immutable except `effective_until`. |
-| `TaskCompletion` | `task`, `schedule`, `occurrence_key` (`YYYY-MM-DD` or `undated:<segment>`), `scheduled_for?`, `completed_at`, `source` (`online`/`offline_sync`), `reopened_at?`, `legacy_occurrence?` | Partial unique `(task, occurrence_key) WHERE reopened_at IS NULL` — one active completion per logical instance. Indexes `(task, scheduled_for)`, `updated_at`. |
-| `LegacyTaskOccurrence` | `task`, `scheduled_for?`, `due_at?`, `is_cancelled` | Frozen rows from before virtual occurrences; resolve IDs older clients still send. Only written by the old-client alias shim. |
+| `TaskCompletion` | `task`, `schedule`, `occurrence_key` (`YYYY-MM-DD` or `undated:<segment>`), `scheduled_for?`, `completed_at`, `source` (`online`/`offline_sync`), `reopened_at?` | Partial unique `(task, occurrence_key) WHERE reopened_at IS NULL` — one active completion per logical instance. Indexes `(task, scheduled_for)`, `updated_at`. |
 | `StreakRecord` | `user`, `kind` (`task`/`daily`), `task?`, `longest`, `longest_reached_on?`, `updated_at` | Unique `(user, kind, task)` with NULLs not distinct; task set ⇔ kind `task`. Raised (never lowered) in the completion transaction; current streaks are derived, never stored. |
 
 `Task.archived_at` (set when archived, cleared on restore) tells daily streaks which days
@@ -68,6 +66,11 @@ an archived task still counted for.
   project: it carries each user's best longest-streak values over from the
   character-keyed records and drops every `progression_*` table. On a fresh database it
   does nothing. Irreversible on a copied database (unapplying is a no-op).
+- **Retiring legacy occurrences (tasks 0009, 2026-12-03):** drops
+  `TaskCompletion.legacy_occurrence` and the `LegacyTaskOccurrence` table (the frozen
+  materialized rows 0005 kept for resolving old clients' IDs). Completions already carry
+  their key, date and version, so no history is lost; tasks, schedules, completions,
+  streak records and sync records are untouched. Reversing recreates the empty table only.
 - **Data changes in migrations:** tasks 0004 and 0008 are one-time format changes needed
   to evolve the schema. No migration seeds reference data, and nothing writes data at
   startup.

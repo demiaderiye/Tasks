@@ -14,7 +14,6 @@ from apps.tasks.occurrences import VirtualOccurrence
 from apps.tasks.recurrence import Frequency
 from apps.tasks.selectors import owned_categories
 from apps.tasks.services import (
-    ClientIdentifiers,
     RecurrenceInput,
     TaskInput,
     recurrence_input_from_schedule,
@@ -174,11 +173,6 @@ class TaskSerializer(serializers.ModelSerializer[Task]):
         max_value=config.REMINDER_REPEAT_INTERVAL_MAX_MINUTES,
         help_text="Remind again every N minutes until completed (same day, capped); null = once.",
     )
-    occurrence_id = serializers.UUIDField(
-        write_only=True,
-        required=False,
-        help_text="Deprecated (pre-virtual-occurrence clients): one-time occurrence alias.",
-    )
 
     class Meta:
         model = Task
@@ -197,7 +191,6 @@ class TaskSerializer(serializers.ModelSerializer[Task]):
             "is_active",
             "recurrence",
             "schedule_version",
-            "occurrence_id",
             "created_at",
             "updated_at",
         )
@@ -213,19 +206,11 @@ class TaskSerializer(serializers.ModelSerializer[Task]):
         if self.instance is not None:
             # IDs are immutable; ignore rather than reject so clients can PATCH full objects.
             attrs.pop("id", None)
-            if "occurrence_id" in attrs:
-                raise serializers.ValidationError(
-                    {"occurrence_id": "Only allowed when creating a task."}
-                )
 
         is_recurring = self._resolved("recurrence_schedule", attrs) is not None
         if is_recurring and self._resolved("due_date", attrs) is not None:
             raise serializers.ValidationError(
                 {"due_date": "Recurring tasks use recurrence.start_date instead of due_date."}
-            )
-        if is_recurring and "occurrence_id" in attrs:
-            raise serializers.ValidationError(
-                {"occurrence_id": "Only one-time tasks accept a client occurrence ID."}
             )
         self._validate_reminder(attrs, is_recurring=is_recurring)
         return attrs
@@ -263,10 +248,6 @@ class TaskSerializer(serializers.ModelSerializer[Task]):
                 "reminder_repeat_interval_minutes", attrs
             ),
         )
-
-    def client_identifiers(self) -> ClientIdentifiers:
-        attrs = self.validated_data
-        return ClientIdentifiers(task_id=attrs.get("id"), occurrence_id=attrs.get("occurrence_id"))
 
     def _resolved(self, name: str, attrs: dict[str, Any]) -> Any:
         """Value after this request: submitted value, else current value (PATCH), else

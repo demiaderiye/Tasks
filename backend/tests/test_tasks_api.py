@@ -4,7 +4,7 @@ from datetime import timedelta
 import pytest
 from django.urls import reverse
 
-from apps.tasks.models import LegacyTaskOccurrence, Task, TaskCompletion, TaskSchedule
+from apps.tasks.models import Task, TaskCompletion, TaskSchedule
 from apps.tasks.scheduling import timeline_for
 from tests.conftest import TODAY
 from tests.factories import TaskCategoryFactory, daily, make_task, occurrence_key
@@ -46,20 +46,28 @@ class TestCreate:
         assert body["schedule_version"] == 1
         schedule = TaskSchedule.objects.get(task_id=body["id"])
         assert (schedule.kind, schedule.due_date.isoformat()) == ("one_time", "2026-11-15")
-        assert not LegacyTaskOccurrence.objects.exists()
 
     def test_accepts_client_generated_ids(self, auth_client):
-        task_id, occurrence_id = uuid.uuid4(), uuid.uuid4()
+        task_id = uuid.uuid4()
 
-        response = auth_client.post(
-            LIST_URL,
-            {"id": str(task_id), "occurrence_id": str(occurrence_id), "title": "Offline"},
-        )
+        response = auth_client.post(LIST_URL, {"id": str(task_id), "title": "Offline"})
 
         assert response.status_code == 201
         assert response.json()["id"] == str(task_id)
-        # Old clients complete by this ID later; it is kept as a resolvable alias.
-        assert LegacyTaskOccurrence.objects.get(pk=occurrence_id).task_id == task_id
+
+    def test_removed_legacy_occurrence_id_has_no_effect(self, auth_client):
+        # Pre-virtual clients sent an alias for the one-time occurrence; it is no longer
+        # part of the API, so it is ignored like any unknown field.
+        payload = {"title": "Offline", "due_date": TODAY.isoformat()}
+
+        response = auth_client.post(LIST_URL, {**payload, "occurrence_id": str(uuid.uuid4())})
+
+        assert response.status_code == 201
+        body = response.json()
+        assert "occurrence_id" not in body
+        schedule = TaskSchedule.objects.get(task_id=body["id"])
+        assert (schedule.kind, schedule.due_date) == ("one_time", TODAY)
+        assert not TaskCompletion.objects.exists()
 
     def test_reused_client_id_conflicts_instead_of_overwriting(self, auth_client, other_user):
         foreign = make_task(other_user, title="Theirs")
@@ -82,7 +90,7 @@ class TestCreate:
         assert dates[0] == TODAY.replace(day=13)  # first Friday on/after Thu 12th
         assert all(d.weekday() in (0, 2, 4) for d in dates)
         assert len(dates) == 13  # Mon/Wed/Fri within 30 days
-        assert not LegacyTaskOccurrence.objects.exists()
+        assert TaskSchedule.objects.count() == 1  # computed, never stored
 
     @pytest.mark.parametrize(
         ("payload", "error_field"),
@@ -100,7 +108,6 @@ class TestCreate:
                 "recurrence",
             ),
             (weekly_payload(due_date="2026-11-20"), "due_date"),
-            (weekly_payload(occurrence_id=str(uuid.uuid4())), "occurrence_id"),
         ],
     )
     def test_validation_errors(self, auth_client, payload, error_field):

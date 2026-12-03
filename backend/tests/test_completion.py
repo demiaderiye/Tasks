@@ -1,3 +1,4 @@
+import uuid
 from datetime import timedelta
 
 import pytest
@@ -9,7 +10,7 @@ from apps.tasks.completion import CompletionRequest, complete_occurrence, reopen
 from apps.tasks.models import CompletionSource, TaskCompletion
 from apps.tasks.services import set_task_archived
 from tests.conftest import NOW, TODAY
-from tests.factories import daily, make_task, occurrence_of
+from tests.factories import daily, make_task, occurrence_key, occurrence_of
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("frozen_time")]
 
@@ -105,19 +106,43 @@ class TestComplete:
         assert not TaskCompletion.objects.exists()
 
     def test_unknown_occurrence_is_not_found(self, auth_client):
-        url = reverse("occurrence-complete", args=["00000000-0000-0000-0000-000000000000"])
+        key = f"00000000-0000-0000-0000-000000000000:{TODAY.isoformat()}"
 
-        assert auth_client.post(url).status_code == 404
+        assert auth_client.post(reverse("occurrence-complete", args=[key])).status_code == 404
 
 
 class TestOccurrenceKeys:
     @pytest.mark.parametrize(
-        "raw", ["not-a-key", "00000000-0000-0000-0000-000000000000:2026-13-40"]
+        "raw",
+        [
+            "not-a-key",
+            "00000000-0000-0000-0000-000000000000:2026-13-40",
+            "not-a-uuid:2026-11-12",
+            "00000000-0000-0000-0000-000000000000:undated:x",
+            # A bare pre-virtual occurrence UUID: no longer resolvable.
+            "00000000-0000-0000-0000-000000000000",
+        ],
     )
-    def test_malformed_or_unknown_keys_are_not_found(self, auth_client, raw):
+    def test_malformed_and_legacy_identifiers_are_rejected(self, auth_client, raw):
         response = auth_client.post(f"/api/v1/occurrences/{raw}/complete/")
 
-        assert response.status_code == 404
+        assert response.status_code == 400
+        assert response.json()["error"]["code"] == "invalid_occurrence_key"
+        assert not TaskCompletion.objects.exists()
+
+    def test_reading_a_legacy_identifier_is_rejected(self, auth_client):
+        response = auth_client.get(reverse("occurrence-detail", args=[str(uuid.uuid4())]))
+
+        assert response.status_code == 400
+        assert response.json()["error"]["code"] == "invalid_occurrence_key"
+
+    def test_current_key_resolves_to_its_instance(self, auth_client, daily_task):
+        key = occurrence_key(daily_task, TODAY)
+
+        body = auth_client.get(reverse("occurrence-detail", args=[key])).json()
+
+        assert body["id"] == key
+        assert body["scheduled_for"] == TODAY.isoformat()
 
     def test_date_the_schedule_does_not_generate_is_rejected(self, user, auth_client):
         task = make_task(user, recurrence=daily(TODAY, interval=2))

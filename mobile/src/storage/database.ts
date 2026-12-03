@@ -70,8 +70,9 @@ const MIGRATIONS: readonly string[] = [
   // 3: virtual occurrences. Occurrence rows are re-keyed from server row UUIDs to stable
   // keys ("<task id>:<date | undated:1>"; undated rows only existed for one-time tasks,
   // segment 1). Queued complete/reopen operations get the same key so they keep
-  // coalescing; their old occurrence_id stays in the payload and the server still
-  // resolves it if a row was missing here. Cancelled tombstones are obsolete.
+  // coalescing. Cancelled tombstones are obsolete. The server no longer accepts the old
+  // occurrence_id (backend tasks 0009); this app's installs start at v3 or later with an
+  // empty outbox, so no queued operation depends on it. Kept unchanged as history.
   `
   ALTER TABLE tasks ADD COLUMN schedule_version INTEGER NOT NULL DEFAULT 1;
   DELETE FROM occurrences WHERE is_cancelled = 1;

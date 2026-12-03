@@ -269,31 +269,6 @@ class TaskSchedule(models.Model):
         return f"v{self.version} {self.kind} schedule of {self.task_id}"
 
 
-class LegacyTaskOccurrence(TimestampedModel):
-    """Frozen rows from the materialized-occurrence era (before schedule versions).
-
-    Only the old-client compatibility shim still writes here (``create_task`` with a
-    client ``occurrence_id``). The rows let occurrence IDs that older clients still hold
-    (e.g. queued offline operations) resolve to their stable occurrence key, and they
-    remain an audit trail. Safe to drop once no client can send such IDs.
-    """
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    task = models.ForeignKey(Task, on_delete=models.CASCADE, related_name="legacy_occurrences")
-    scheduled_for = models.DateField(null=True, blank=True)
-    due_at = models.DateTimeField(null=True, blank=True)
-    is_cancelled = models.BooleanField(default=False)
-
-    class Meta:
-        indexes = (
-            models.Index(fields=("scheduled_for",), name="occurrence_scheduled_idx"),
-            models.Index(fields=("updated_at",), name="occurrence_updated_idx"),
-        )
-
-    def __str__(self) -> str:
-        return f"legacy {self.task_id} @ {self.scheduled_for}"
-
-
 class CompletionSource(models.TextChoices):
     ONLINE = "online", "Online"
     OFFLINE_SYNC = "offline_sync", "Offline sync"
@@ -319,15 +294,6 @@ class TaskCompletion(TimestampedModel):
     completed_at = models.DateTimeField()
     source = models.CharField(max_length=20, choices=CompletionSource.choices)
     reopened_at = models.DateTimeField(null=True, blank=True)
-    # Materialized occurrence this completion was first recorded against (history from
-    # before schedule versions only). SET_NULL: retiring the legacy table loses nothing.
-    legacy_occurrence = models.ForeignKey(
-        LegacyTaskOccurrence,
-        null=True,
-        blank=True,
-        on_delete=models.SET_NULL,
-        related_name="completions",
-    )
 
     class Meta:
         ordering = ("-completed_at",)

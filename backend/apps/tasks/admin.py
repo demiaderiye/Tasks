@@ -1,7 +1,6 @@
 from django.contrib import admin
 
 from apps.tasks.models import (
-    LegacyTaskOccurrence,
     StreakRecord,
     Task,
     TaskCategory,
@@ -35,13 +34,7 @@ class TaskAdmin(admin.ModelAdmin[Task]):
 @admin.register(TaskCompletion)
 class TaskCompletionAdmin(admin.ModelAdmin[TaskCompletion]):
     list_display = ("task", "occurrence_key", "completed_at", "source", "reopened_at")
-    raw_id_fields = ("task", "schedule", "legacy_occurrence")
-
-
-@admin.register(LegacyTaskOccurrence)
-class LegacyTaskOccurrenceAdmin(admin.ModelAdmin[LegacyTaskOccurrence]):
-    list_display = ("task", "scheduled_for", "is_cancelled")
-    raw_id_fields = ("task",)
+    raw_id_fields = ("task", "schedule")
 
 
 @admin.register(StreakRecord)

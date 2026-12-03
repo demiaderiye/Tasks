@@ -5,7 +5,7 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
-from apps.tasks.models import LegacyTaskOccurrence, TaskSchedule
+from apps.tasks.models import TaskCompletion, TaskSchedule
 from apps.tasks.services import set_task_archived
 from tests.conftest import NOW, TODAY
 from tests.factories import daily, make_task, occurrence_of
@@ -74,7 +74,7 @@ def test_today_writes_nothing_and_needs_no_window_extension(
         body = auth_client.get(TODAY_URL).json()
 
     assert titles(body["due_today"]) == ["Daily"]  # 60 days later, nothing materialized
-    assert not LegacyTaskOccurrence.objects.exists()
+    assert not TaskCompletion.objects.exists()
     assert TaskSchedule.objects.count() == 1
 
 
