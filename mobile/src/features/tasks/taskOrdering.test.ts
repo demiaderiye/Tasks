@@ -1,4 +1,3 @@
-/// <reference types="node" />
 /**
  * The local lists' order, run against a real SQLite (Node's built-in one) with the app's
  * own migrations, writes and reads: an ORDER BY can only be checked by executing it.
@@ -6,11 +5,11 @@
  * test_tasks_api.py).
  */
 import { beforeEach, describe, expect, it } from '@jest/globals';
-import type { SQLiteBindValue, SQLiteDatabase } from 'expo-sqlite';
-import { DatabaseSync } from 'node:sqlite';
+import type { SQLiteDatabase } from 'expo-sqlite';
 
 import type { Priority, Task } from '@/api/types';
 import { migrateDatabase } from '@/storage/database';
+import { nodeDatabase } from '@/testing/nodeDatabase';
 
 import {
   getTodayEntries,
@@ -23,26 +22,6 @@ import { DEFAULT_UPCOMING_FILTERS } from './upcoming';
 
 const TODAY = '2026-11-12';
 const TOMORROW = '2026-11-13';
-
-/** The part of expo-sqlite's async API the repository and migrations use. */
-function nodeDatabase(): SQLiteDatabase {
-  const sqlite = new DatabaseSync(':memory:');
-  const db = {
-    execAsync: async (sql: string) => sqlite.exec(sql),
-    runAsync: async (sql: string, params: SQLiteBindValue[] = []) =>
-      sqlite.prepare(sql).run(...(params as (string | number | null)[])),
-    getAllAsync: async (sql: string, params: SQLiteBindValue[] = []) =>
-      sqlite.prepare(sql).all(...(params as (string | number | null)[])),
-    getFirstAsync: async (sql: string, params: SQLiteBindValue[] = []) =>
-      sqlite.prepare(sql).get(...(params as (string | number | null)[])) ?? null,
-    withExclusiveTransactionAsync: async (task: (txn: unknown) => Promise<void>) => {
-      sqlite.exec('BEGIN');
-      await task(db);
-      sqlite.exec('COMMIT');
-    },
-  };
-  return db as unknown as SQLiteDatabase;
-}
 
 let db: SQLiteDatabase;
 let created = 0;
@@ -68,8 +47,7 @@ async function addTask({ id, title, priority, on, dueAt }: TaskSpec): Promise<vo
     difficulty: 2,
     due_date: on ?? null,
     due_time: null,
-    reminder_time: null,
-    reminder_repeat_interval_minutes: null,
+    reminders: [],
     timezone: 'UTC',
     is_active: true,
     recurrence: null,

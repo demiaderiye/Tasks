@@ -12,19 +12,20 @@ import {
   type Priority,
   type Recurrence,
   type Task,
+  type TaskReminder,
   type Uuid,
 } from '@/api/types';
 import {
-  DEFAULT_REMINDER_REPEAT_MINUTES,
+  MAX_REMINDERS_PER_TASK,
+  REMINDER_MAX_MINUTES_BEFORE,
   TASK_DIFFICULTY_DEFAULT,
   TASK_DIFFICULTY_MAX,
   TASK_DIFFICULTY_MIN,
   MAX_RECURRENCE_INTERVAL,
-  REMINDER_REPEAT_INTERVAL_MAX_MINUTES,
-  REMINDER_REPEAT_INTERVAL_MIN_MINUTES,
   TASK_TITLE_MAX_LENGTH,
 } from '@/constants/tasks';
-import { fromIsoDate } from '@/lib/dates';
+import { hasSameAnchor, sortReminders } from '@/features/reminders/reminderRules';
+import { formatTime, fromIsoDate } from '@/lib/dates';
 
 /** Editable task fields, in API wire format. */
 export interface TaskDraft {
@@ -36,9 +37,15 @@ export interface TaskDraft {
   due_date: IsoDate | null;
   due_time: string | null;
   recurrence: Recurrence | null;
-  reminder_time: string | null;
-  reminder_repeat_interval_minutes: number | null;
+  /** The complete rule set: sending it replaces the task's rules on the server. */
+  reminders: TaskReminder[];
 }
+
+const reminderSchema = z.object({
+  id: z.string(),
+  minutes_before: z.number().int().min(0).max(REMINDER_MAX_MINUTES_BEFORE).nullable(),
+  time_of_day: z.string().nullable(),
+});
 
 export const taskFormSchema = z
   .object({
@@ -56,23 +63,14 @@ export const taskFormSchema = z
     monthDay: z.number().int().min(1).max(31).nullable(),
     startDate: z.string(),
     endDate: z.string().nullable(),
-    reminderTime: z.string().nullable(),
-    /** "Remind again if not completed"; the interval only applies when this is on. */
-    repeatReminder: z.boolean(),
-    repeatIntervalMinutes: z
-      .number()
-      .int()
-      .min(REMINDER_REPEAT_INTERVAL_MIN_MINUTES)
-      .max(REMINDER_REPEAT_INTERVAL_MAX_MINUTES),
+    reminders: z
+      .array(reminderSchema)
+      .max(MAX_REMINDERS_PER_TASK, `At most ${MAX_REMINDERS_PER_TASK} reminders.`),
   })
   .superRefine((values, context) => {
-    // A reminder fires on an occurrence's date; an undated one-time task has none.
-    if (values.reminderTime !== null && values.scheduleType === 'once' && !values.dueDate) {
-      context.addIssue({
-        code: 'custom',
-        path: ['reminderTime'],
-        message: 'Set a due date to get a reminder.',
-      });
+    const reminderIssue = reminderAnchorIssue(values);
+    if (reminderIssue) {
+      context.addIssue({ code: 'custom', path: ['reminders'], message: reminderIssue });
     }
     if (values.scheduleType !== 'recurring') return;
     if (values.frequency === 'weekly' && values.weekdays.length === 0) {
@@ -92,6 +90,31 @@ export const taskFormSchema = z
 
 export type TaskFormValues = z.infer<typeof taskFormSchema>;
 
+type ReminderAnchorFields = Pick<
+  TaskFormValues,
+  'reminders' | 'scheduleType' | 'dueDate' | 'dueTime'
+>;
+
+/**
+ * Why the rules cannot fire with this schedule, or null. Mirrors the server's checks: a
+ * reminder needs an occurrence date (an undated one-time task has none), and an offset
+ * needs a due time to count back from.
+ */
+export function reminderAnchorIssue(values: ReminderAnchorFields): string | null {
+  const { reminders } = values;
+  if (reminders.length === 0) return null;
+  if (values.scheduleType === 'once' && !values.dueDate) {
+    return 'Set a due date to get reminders.';
+  }
+  if (!values.dueTime && reminders.some((reminder) => reminder.minutes_before !== null)) {
+    return 'Reminders before the due time need a due time.';
+  }
+  const duplicate = reminders.some((reminder, index) =>
+    reminders.slice(index + 1).some((other) => hasSameAnchor(reminder, other)),
+  );
+  return duplicate ? 'This reminder is already set.' : null;
+}
+
 export function defaultFormValues(today: IsoDate): TaskFormValues {
   return {
     title: '',
@@ -108,9 +131,7 @@ export function defaultFormValues(today: IsoDate): TaskFormValues {
     monthDay: fromIsoDate(today).getDate(),
     startDate: today,
     endDate: null,
-    reminderTime: null,
-    repeatReminder: false,
-    repeatIntervalMinutes: DEFAULT_REMINDER_REPEAT_MINUTES,
+    reminders: [],
   };
 }
 
@@ -127,9 +148,7 @@ export function taskToFormValues(task: Task, today: IsoDate): TaskFormValues {
     scheduleType: recurrence ? 'recurring' : 'once',
     dueDate: task.due_date,
     dueTime: task.due_time ? task.due_time.slice(0, 5) : null,
-    reminderTime: task.reminder_time ? task.reminder_time.slice(0, 5) : null,
-    repeatReminder: task.reminder_repeat_interval_minutes !== null,
-    repeatIntervalMinutes: task.reminder_repeat_interval_minutes ?? defaults.repeatIntervalMinutes,
+    reminders: normalizeReminders(task.reminders),
     ...(recurrence && {
       frequency: recurrence.frequency,
       interval: recurrence.interval,
@@ -152,9 +171,7 @@ export function formValuesToDraft(values: TaskFormValues): TaskDraft {
     due_date: isRecurring ? null : values.dueDate,
     due_time: values.dueTime,
     recurrence: isRecurring ? toRecurrence(values) : null,
-    reminder_time: values.reminderTime,
-    reminder_repeat_interval_minutes:
-      values.reminderTime !== null && values.repeatReminder ? values.repeatIntervalMinutes : null,
+    reminders: normalizeReminders(values.reminders),
   };
 }
 
@@ -184,9 +201,24 @@ export function changedFields(task: Task, draft: TaskDraft): Partial<TaskDraft> 
 
 function isSameValue(current: unknown, next: unknown, key: keyof TaskDraft): boolean {
   // The API returns times as HH:MM:SS while the form produces HH:MM.
-  const isTime = key === 'due_time' || key === 'reminder_time';
-  if (isTime && typeof current === 'string' && typeof next === 'string') {
+  if (key === 'due_time' && typeof current === 'string' && typeof next === 'string') {
     return current.slice(0, 5) === next.slice(0, 5);
   }
+  if (key === 'reminders') {
+    const byId = (reminders: unknown) =>
+      JSON.stringify(
+        normalizeReminders(reminders as TaskReminder[]).sort((a, b) => a.id.localeCompare(b.id)),
+      );
+    return byId(current) === byId(next);
+  }
   return JSON.stringify(current) === JSON.stringify(next);
+}
+
+/** Display order and HH:MM times, so equal rule sets compare (and send) identically. */
+function normalizeReminders(reminders: readonly TaskReminder[]): TaskReminder[] {
+  return sortReminders(reminders).map((reminder) => ({
+    id: reminder.id,
+    minutes_before: reminder.minutes_before,
+    time_of_day: reminder.time_of_day === null ? null : formatTime(reminder.time_of_day),
+  }));
 }

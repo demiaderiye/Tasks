@@ -46,6 +46,7 @@ def tasks_with_completion_flag(user: User) -> QuerySet[Task]:
     )
     return (
         owned_tasks(user)
+        .prefetch_related("reminders")  # TaskSerializer lists each task's reminder rules
         .annotate(
             is_completed=Exists(done_in_current_segment) & Exists(currently_one_time),
             is_one_time=Exists(currently_one_time),

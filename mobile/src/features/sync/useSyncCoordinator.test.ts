@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 // React Native Testing Library v14: renderHook, act and waitFor are async.
 import { act, renderHook, waitFor } from '@testing-library/react-native';
 
+import { ApiError } from '@/api/errors';
+
 import { countPendingOperations, resetInFlight } from './outboxRepository';
 import { synchronize } from './syncEngine';
 import { useSyncStore } from './syncStore';
@@ -17,7 +19,7 @@ jest.mock('expo-network', () => ({
 }));
 jest.mock('@/features/reminders/reminderScheduler', () => ({ refreshReminders: jest.fn() }));
 jest.mock('@/storage/database', () => ({ getMeta: jest.fn(async () => null) }));
-jest.mock('./syncEngine', () => ({ LAST_SYNCED_KEY: 'last_synced_at', synchronize: jest.fn() }));
+jest.mock('./syncEngine', () => ({ synchronize: jest.fn() }));
 jest.mock('./outboxRepository', () => ({
   countPendingOperations: jest.fn(async () => 0),
   resetInFlight: jest.fn(async () => undefined),
@@ -42,14 +44,35 @@ describe('useSyncCoordinator', () => {
     useSyncStore.setState({ isSyncing: false, isOffline: false, notices: [], runner: null });
   });
 
-  it('reports a failed run as a notice', async () => {
-    synchronizeMock.mockRejectedValueOnce(new Error('server exploded'));
+  it('reports a failed run as a notice, and logs an unexpected error', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const failure = new Error('database is locked');
+    synchronizeMock.mockRejectedValueOnce(failure);
 
     await renderHook(() => useSyncCoordinator());
 
     await waitFor(() => expect(useSyncStore.getState().notices).toHaveLength(1));
-    expect(useSyncStore.getState().notices[0]?.kind).toBe('rejected');
+    expect(useSyncStore.getState().notices[0]).toEqual({
+      kind: 'rejected',
+      message: 'Something went wrong. Please try again.',
+    });
     expect(useSyncStore.getState().isSyncing).toBe(false);
+    expect(warn).toHaveBeenCalledWith('Sync failed unexpectedly', failure);
+    warn.mockRestore();
+  });
+
+  it('shows a server error as it is, without logging it', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    synchronizeMock.mockRejectedValueOnce(
+      new ApiError(400, { code: 'invalid', message: 'Invalid input.', details: {} }),
+    );
+
+    await renderHook(() => useSyncCoordinator());
+
+    await waitFor(() => expect(useSyncStore.getState().notices).toHaveLength(1));
+    expect(useSyncStore.getState().notices[0]?.message).toBe('Invalid input.');
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
   });
 
   it('drops a run its unmount cut short, without touching the closed database', async () => {

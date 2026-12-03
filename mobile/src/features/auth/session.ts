@@ -3,7 +3,7 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { apiRequest } from '@/api/client';
 import type { Profile, TokenPair } from '@/api/types';
-import { clearReminders } from '@/features/reminders/reminderScheduler';
+import { clearNotifications } from '@/features/reminders/reminderScheduler';
 import { cacheProfile, getCachedProfile } from '@/features/settings/profileCache';
 import { useSyncStore } from '@/features/sync/syncStore';
 import { clearUserData } from '@/storage/database';
@@ -50,7 +50,7 @@ export async function endSession(db: SQLiteDatabase, queryClient: QueryClient): 
     }).catch(() => undefined);
   }
   await tokenStorage.clear();
-  await clearReminders();
+  await clearNotifications();
   await clearUserData(db);
   queryClient.clear();
   useSyncStore.getState().reset();
@@ -60,7 +60,7 @@ export async function endSession(db: SQLiteDatabase, queryClient: QueryClient): 
 /** Tokens became unusable (e.g. refresh expired). Keep local data for the next sign-in. */
 export async function expireSession(queryClient: QueryClient): Promise<void> {
   await tokenStorage.clear();
-  await clearReminders();
+  await clearNotifications();
   queryClient.clear();
   useSyncStore.getState().reset();
   useSessionStore.getState().markSignedOut();

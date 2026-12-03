@@ -17,13 +17,13 @@ export const TASK_TITLE_MAX_LENGTH = 200;
 export const MAX_RECURRENCE_INTERVAL = 99;
 
 /** From backend apps/tasks/config.py. */
-export const REMINDER_REPEAT_INTERVAL_MIN_MINUTES = 5;
+export const REMINDER_PRESET_MINUTES_BEFORE = [0, 5, 15, 30, 60, 120, 1440] as const;
 
 /** From backend apps/tasks/config.py. */
-export const REMINDER_REPEAT_INTERVAL_MAX_MINUTES = 240;
+export const REMINDER_MAX_MINUTES_BEFORE = 10080;
 
 /** From backend apps/tasks/config.py. */
-export const MAX_REMINDER_REPEATS = 12;
+export const MAX_REMINDERS_PER_TASK = 5;
 
 /** From backend apps/tasks/config.py. */
 export const OCCURRENCE_WINDOW_DAYS = 30;

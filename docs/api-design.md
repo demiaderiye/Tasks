@@ -25,7 +25,7 @@ Live OpenAPI schema: `GET /api/v1/schema/` · Swagger UI: `/api/v1/docs/`.
 | POST | `/auth/login/` | `{email, password}` → `{access, refresh}`. Throttled. |
 | POST | `/auth/refresh/` | Rotate refresh token → new pair; old refresh is blacklisted. |
 | POST | `/auth/logout/` | Blacklist the given refresh token (204). |
-| GET/PATCH | `/profile/` | User profile + nested `settings` (timezone, notifications). |
+| GET/PATCH | `/profile/` | User profile + nested `settings` (`timezone`). Notification preferences are per device, not here. |
 | GET/POST | `/categories/` | List / create own categories. |
 | GET/PATCH/DELETE | `/categories/{id}/` | Manage a category; delete detaches its tasks. |
 | GET/POST | `/tasks/` | List (filters below) / create. Optional client `id`. |
@@ -51,7 +51,10 @@ The list is ordered by priority (highest first), then newest, then id.
 {
   "id": "uuid", "title": "Gym", "description": "", "category": "uuid|null",
   "priority": 3, "difficulty": 4, "due_date": null, "due_time": "07:30:00",
-  "reminder_time": "07:00:00", "reminder_repeat_interval_minutes": 15,
+  "reminders": [
+    {"id": "uuid", "minutes_before": 15, "time_of_day": null},
+    {"id": "uuid", "minutes_before": null, "time_of_day": "06:45:00"}
+  ],
   "timezone": "America/Chicago", "is_active": true,
   "recurrence": {"frequency": "weekly", "interval": 1, "weekdays": [0, 2, 4],
                  "month_day": null, "start_date": "2026-11-12", "end_date": null},
@@ -66,10 +69,21 @@ recurring, appends a version effective from today (docs/architecture.md §3). A 
 send its own `id` (offline creation); a one-time task's occurrence key then follows from it
 (`"<id>:<due_date>"` or `"<id>:undated:1"`).
 
-**Reminders:** `reminder_time` is a local time of day applied to each occurrence's date
-(task timezone); one-time tasks need a `due_date` for it. `reminder_repeat_interval_minutes`
-(5–240, or `null` for a single reminder) requires `reminder_time`. The server only stores
-these settings; devices schedule the notifications.
+**Reminders:** `reminders` is the task's full set of reminder rules (up to 5); each
+occurrence of the task gets one notification per rule. A rule has exactly one anchor:
+
+- `minutes_before` (0 = at the due time, up to 10080 = 7 days): needs a `due_time`.
+- `time_of_day`: wall time on the occurrence's date, in the task's timezone (the only kind
+  an untimed task can have). Seconds are dropped.
+
+Rules need a date to anchor to: a recurring schedule or a one-time `due_date` (an undated
+task: 400 "Set a due date to get reminders."). Offsets need a `due_time` (400 "Reminders
+before the due time need a due time."). Two rules with the same anchor, or more than 5,
+are a 400. `id` is optional (the server generates one); clients that work offline send
+their own UUIDs. Sending `reminders` replaces the whole set; omitting it (PATCH) keeps it;
+`[]` clears it. A rule id that belongs to another task is a conflict (sync: `rejected`).
+Rules are ordered offsets furthest ahead first, then times of day. The server only stores
+rules: each device schedules its own local notifications (docs/architecture.md §4a).
 
 ## Occurrence representation
 
