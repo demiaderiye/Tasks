@@ -108,8 +108,17 @@ const JOINED_SELECT = `SELECT o.*, ${NEXT_SCHEDULED_FOR}, ${TASK_COLUMNS.map(
 ).join(', ')}
   FROM occurrences o JOIN tasks t ON t.id = o.task_id`;
 
-/** Occurrence lists (Today, Upcoming): by date, then highest priority, then title. */
-const OCCURRENCE_ORDER = 'ORDER BY o.scheduled_for, t.priority DESC, t.title';
+/**
+ * Occurrence lists (Today, Upcoming): by date, then higher priority first, due time
+ * (untimed last), title, and the occurrence key so equal rows never swap. The server
+ * orders its lists the same way (`_display_order` in backend apps/tasks/selectors.py);
+ * change both together. `due_at` is a UTC timestamp from the server, so it sorts as text.
+ */
+const OCCURRENCE_ORDER =
+  'ORDER BY o.scheduled_for, t.priority DESC, o.due_at IS NULL, o.due_at, t.title, o.id';
+
+/** All tasks: higher priority first, then newest, as the server's task list. */
+const TASK_LIST_ORDER = 'ORDER BY t.priority DESC, t.created_at DESC, t.id DESC';
 
 function toTask(row: TaskRow): Task {
   return {
@@ -236,15 +245,6 @@ export async function getTaskOccurrences(
   return rows.map((row) => toEntry(row, today));
 }
 
-export async function getOccurrenceEntry(
-  db: SQLiteDatabase,
-  occurrenceId: Uuid,
-  today: IsoDate,
-): Promise<OccurrenceEntry | null> {
-  const row = await db.getFirstAsync<JoinedRow>(`${JOINED_SELECT} WHERE o.id = ?`, [occurrenceId]);
-  return row ? toEntry(row, today) : null;
-}
-
 /**
  * Incomplete, live occurrences of active tasks with a reminder, dated in [from, to].
  * Offline-completed occurrences already have completed_at set, so they drop out at once.
@@ -323,7 +323,7 @@ export async function listTasks(
   const rows = await db.getAllAsync<TaskRow & { is_completed: number }>(
     `SELECT t.*, ${COMPLETED_ONE_TIME} AS is_completed FROM tasks t
      WHERE ${conditions.join(' AND ')}
-     ORDER BY t.priority DESC, t.created_at DESC`,
+     ${TASK_LIST_ORDER}`,
     params,
   );
   return rows.map((row) => ({ ...toTask(row), isCompleted: row.is_completed === 1 }));

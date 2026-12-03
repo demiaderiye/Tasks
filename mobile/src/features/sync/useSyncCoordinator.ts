@@ -26,6 +26,23 @@ export function useSyncCoordinator(): void {
     const store = useSyncStore.getState();
     let current: Promise<void> | null = null;
     let rerunRequested = false;
+    // Set on unmount. The root remounts when Android recreates the activity (e.g. after a
+    // font size change), and SQLiteProvider then closes this database under a run still in
+    // flight. That run's failure is not a sync failure: it must not surface a notice or touch
+    // the closed database again. The remounted coordinator syncs on its own.
+    let disposed = false;
+
+    const publishFailure = (error: unknown) => {
+      if (!(error instanceof NetworkError)) {
+        store.update({
+          notices: [
+            ...useSyncStore.getState().notices,
+            { kind: 'rejected', message: userFacingMessage(error) },
+          ],
+        });
+      }
+      store.update({ isOffline: error instanceof NetworkError });
+    };
 
     const runOnce = async () => {
       store.update({ isSyncing: true });
@@ -39,25 +56,17 @@ export function useSyncCoordinator(): void {
         // (streaks, weekly completion rate).
         await queryClient.invalidateQueries({ queryKey: [SERVER_COMPUTED_QUERY_KEY] });
       } catch (error) {
-        if (!(error instanceof NetworkError)) {
-          store.update({
-            notices: [
-              ...useSyncStore.getState().notices,
-              { kind: 'rejected', message: userFacingMessage(error) },
-            ],
-          });
-        }
-        store.update({ isOffline: error instanceof NetworkError });
-      } finally {
-        store.update({
-          isSyncing: false,
-          pendingCount: await countPendingOperations(db),
-          lastSyncedAt: await getMeta(db, LAST_SYNCED_KEY),
-        });
-        await queryClient.invalidateQueries({ queryKey: [LOCAL_QUERY_KEY] });
-        // Pulled changes (other devices, completions, reminder edits) reshape the plan.
-        refreshReminders();
+        if (!disposed) publishFailure(error);
       }
+      store.update({ isSyncing: false });
+      if (disposed) return;
+      store.update({
+        pendingCount: await countPendingOperations(db),
+        lastSyncedAt: await getMeta(db, LAST_SYNCED_KEY),
+      });
+      await queryClient.invalidateQueries({ queryKey: [LOCAL_QUERY_KEY] });
+      // Pulled changes (other devices, completions, reminder edits) reshape the plan.
+      refreshReminders();
     };
 
     const run = (): Promise<void> => {
@@ -69,7 +78,7 @@ export function useSyncCoordinator(): void {
         do {
           rerunRequested = false;
           await runOnce();
-        } while (rerunRequested);
+        } while (rerunRequested && !disposed);
       })().finally(() => {
         current = null;
       });
@@ -77,7 +86,7 @@ export function useSyncCoordinator(): void {
     };
 
     store.update({ runner: run });
-    void resetInFlight(db).then(run);
+    void resetInFlight(db).then(() => (disposed ? undefined : run()));
 
     const appStateSubscription = AppState.addEventListener('change', (state) => {
       if (state === 'active') void run();
@@ -87,6 +96,7 @@ export function useSyncCoordinator(): void {
     });
 
     return () => {
+      disposed = true;
       appStateSubscription.remove();
       networkSubscription.remove();
       store.update({ runner: null });

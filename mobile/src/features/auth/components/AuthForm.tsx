@@ -1,12 +1,13 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm, type DefaultValues, type FieldValues, type Path } from 'react-hook-form';
-import { StyleSheet, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
 import type { z } from 'zod';
 
 import { ApiError, userFacingMessage } from '@/api/errors';
 import { Button } from '@/components/Button';
 import { FormTextField } from '@/components/FormTextField';
-import { colors, spacing } from '@/constants/theme';
+import { spacing } from '@/constants/theme';
+import { createThemedStyles } from '@/features/appearance/theme';
 
 export interface AuthField<Values> {
   name: Path<Values>;
@@ -31,6 +32,7 @@ export function AuthForm<Values extends FieldValues>({
   submitLabel,
   onSubmit,
 }: AuthFormProps<Values>) {
+  const styles = useStyles();
   const { control, handleSubmit, setError, formState } = useForm<Values>({
     defaultValues,
     resolver: zodResolver(schema),
@@ -73,7 +75,7 @@ export function AuthForm<Values extends FieldValues>({
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((colors) => ({
   form: { gap: spacing.lg },
   error: { color: colors.danger },
-});
+}));

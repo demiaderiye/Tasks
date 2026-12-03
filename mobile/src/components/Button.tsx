@@ -1,8 +1,23 @@
 import { ActivityIndicator, Pressable, StyleSheet, Text } from 'react-native';
 
-import { colors, fontSizes, fontWeights, opacity, radius, spacing } from '@/constants/theme';
+import {
+  MIN_TOUCH_SIZE,
+  fontSizes,
+  fontWeights,
+  opacity,
+  radius,
+  spacing,
+  type ColorToken,
+} from '@/constants/theme';
+import { useColors } from '@/features/appearance/theme';
 
 type ButtonVariant = 'primary' | 'secondary' | 'danger';
+
+const VARIANT_COLORS: Record<ButtonVariant, { fill: ColorToken; content: ColorToken }> = {
+  primary: { fill: 'primary', content: 'primaryText' },
+  secondary: { fill: 'chip', content: 'primary' },
+  danger: { fill: 'danger', content: 'primaryText' },
+};
 
 interface ButtonProps {
   label: string;
@@ -19,6 +34,8 @@ export function Button({
   loading = false,
   disabled = false,
 }: ButtonProps) {
+  const colors = useColors();
+  const { fill, content } = VARIANT_COLORS[variant];
   const inactive = disabled || loading;
   return (
     <Pressable
@@ -32,16 +49,14 @@ export function Button({
       onPress={onPress}
       style={({ pressed }) => [
         styles.base,
-        variantStyles[variant],
+        { backgroundColor: colors[fill] },
         (pressed || inactive) && styles.dimmed,
       ]}
     >
       {loading ? (
-        <ActivityIndicator color={variant === 'secondary' ? colors.primary : colors.primaryText} />
+        <ActivityIndicator color={colors[content]} />
       ) : (
-        <Text style={[styles.label, variant === 'secondary' && styles.secondaryLabel]}>
-          {label}
-        </Text>
+        <Text style={[styles.label, { color: colors[content] }]}>{label}</Text>
       )}
     </Pressable>
   );
@@ -49,19 +64,12 @@ export function Button({
 
 const styles = StyleSheet.create({
   base: {
-    minHeight: 48,
+    minHeight: MIN_TOUCH_SIZE,
     borderRadius: radius.md,
     paddingHorizontal: spacing.lg,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  label: { color: colors.primaryText, fontSize: fontSizes.lg, fontWeight: fontWeights.semibold },
-  secondaryLabel: { color: colors.primary },
+  label: { fontSize: fontSizes.lg, fontWeight: fontWeights.semibold },
   dimmed: { opacity: opacity.dimmed },
-});
-
-const variantStyles = StyleSheet.create({
-  primary: { backgroundColor: colors.primary },
-  secondary: { backgroundColor: colors.chip },
-  danger: { backgroundColor: colors.danger },
 });

@@ -1,10 +1,12 @@
 import { router } from 'expo-router';
-import { RefreshControl, StyleSheet, Text } from 'react-native';
+import { Text } from 'react-native';
 
 import { Button } from '@/components/Button';
 import { EmptyState, ErrorMessage, LoadingState } from '@/components/StatusViews';
 import { Screen } from '@/components/Screen';
-import { colors, spacing, typography } from '@/constants/theme';
+import { ThemedRefreshControl } from '@/components/ThemedRefreshControl';
+import { spacing, typography } from '@/constants/theme';
+import { createThemedStyles } from '@/features/appearance/theme';
 import { useCategoryColors } from '@/features/categories/hooks';
 import { useWeeklyCompletion } from '@/features/progress/hooks';
 import { WeeklyCompletionCard } from '@/features/progress/WeeklyCompletionCard';
@@ -19,6 +21,7 @@ import type { OccurrenceEntry } from '@/features/tasks/taskRepository';
 import { formatDisplayDate } from '@/lib/dates';
 
 export default function TodayScreen() {
+  const styles = useStyles();
   const today = useToday();
   const { data, isLoading, error, refetch } = useTodayEntries();
   const toggle = useToggleOccurrence();
@@ -41,7 +44,9 @@ export default function TodayScreen() {
 
   return (
     <Screen
-      refreshControl={<RefreshControl refreshing={isSyncing} onRefresh={() => void syncNow()} />}
+      refreshControl={
+        <ThemedRefreshControl refreshing={isSyncing} onRefresh={() => void syncNow()} />
+      }
     >
       <Text style={styles.date}>{formatDisplayDate(today)}</Text>
       <SyncStatusBanner />
@@ -80,8 +85,8 @@ export default function TodayScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((colors) => ({
   date: { ...typography.title, color: colors.text },
   section: { ...typography.heading, color: colors.text, marginTop: spacing.sm },
   muted: { color: colors.textMuted },
-});
+}));

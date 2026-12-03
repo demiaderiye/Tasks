@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { StyleSheet, Switch, Text, View } from 'react-native';
+import { Switch, Text, View } from 'react-native';
 
 import { userFacingMessage } from '@/api/errors';
 import type { Profile } from '@/api/types';
@@ -9,7 +9,9 @@ import { confirmAction } from '@/components/confirmAction';
 import { ErrorMessage, LoadingState } from '@/components/StatusViews';
 import { Screen } from '@/components/Screen';
 import { TextField } from '@/components/TextField';
-import { colors, fontWeights, spacing, typography } from '@/constants/theme';
+import { fontWeights, spacing, typography } from '@/constants/theme';
+import { createThemedStyles } from '@/features/appearance/theme';
+import { ThemePreferencePicker } from '@/features/appearance/ThemePreferencePicker';
 import { useLogout } from '@/features/auth/hooks';
 import { requestReminderPermission } from '@/features/reminders/reminderScheduler';
 import { useProfile, useUpdateProfile } from '@/features/settings/hooks';
@@ -26,6 +28,7 @@ export default function SettingsScreen() {
 }
 
 function SettingsForm({ profile }: { profile: Profile }) {
+  const styles = useStyles();
   const updateProfile = useUpdateProfile();
   const logout = useLogout();
   const { pendingCount, lastSyncedAt, isSyncing } = useSyncStore();
@@ -95,6 +98,9 @@ function SettingsForm({ profile }: { profile: Profile }) {
         onPress={save}
       />
 
+      <Text style={styles.heading}>Appearance</Text>
+      <ThemePreferencePicker />
+
       <Text style={styles.heading}>Organize</Text>
       <Button
         label="Manage categories"
@@ -119,10 +125,10 @@ function SettingsForm({ profile }: { profile: Profile }) {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((colors) => ({
   heading: { ...typography.heading, color: colors.text, marginTop: spacing.md },
   muted: { color: colors.textMuted },
   row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   label: { color: colors.text, fontWeight: fontWeights.semibold },
   error: { color: colors.danger },
-});
+}));

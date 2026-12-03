@@ -1,17 +1,10 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 
 import type { Priority } from '@/api/types';
 import { PRIORITY_LABELS } from '@/constants/tasks';
-import {
-  borderWidths,
-  colors,
-  fontSizes,
-  fontWeights,
-  opacity,
-  radius,
-  spacing,
-} from '@/constants/theme';
+import { borderWidths, fontSizes, fontWeights, opacity, radius, spacing } from '@/constants/theme';
+import { createThemedStyles, useColors } from '@/features/appearance/theme';
 
 export interface CompletionControl {
   checked: boolean;
@@ -27,7 +20,8 @@ interface TaskCardProps {
   categoryColor?: string | null;
   badge?: { label: string; tone: 'neutral' | 'warning' | 'success' };
   completion?: CompletionControl;
-  onPress: () => void;
+  /** Opens the task; without it the row is not a button (e.g. history rows). */
+  onPress?: () => void;
 }
 
 /** Presentational task row; callers own data loading and actions. */
@@ -41,13 +35,21 @@ export function TaskCard({
   completion,
   onPress,
 }: TaskCardProps) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={title}
-      onPress={onPress}
-      style={({ pressed }) => [styles.card, pressed && styles.pressed]}
-    >
+  const styles = useStyles();
+  const colors = useColors();
+  // Everything the row shows, in words: the difficulty diamonds and the badge's color
+  // mean nothing to a screen reader on their own.
+  const description = [
+    title,
+    subtitle,
+    `${PRIORITY_LABELS[priority]} priority`,
+    `difficulty ${difficulty}`,
+    badge?.label,
+  ]
+    .filter(Boolean)
+    .join(', ');
+  const content = (
+    <>
       <View style={[styles.categoryStripe, { backgroundColor: categoryColor ?? colors.border }]} />
       {completion ? (
         <Pressable
@@ -76,14 +78,31 @@ export function TaskCard({
         <View style={styles.metaRow}>
           <Text style={styles.meta}>{PRIORITY_LABELS[priority]}</Text>
           <Text style={styles.meta}>{'◆'.repeat(difficulty)}</Text>
-          {badge ? <Text style={[styles.badge, badgeTones[badge.tone]]}>{badge.label}</Text> : null}
+          {badge ? <Text style={[styles.badge, styles[badge.tone]]}>{badge.label}</Text> : null}
         </View>
       </View>
+    </>
+  );
+  if (!onPress) {
+    return (
+      <View style={styles.card} accessibilityLabel={description}>
+        {content}
+      </View>
+    );
+  }
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={description}
+      onPress={onPress}
+      style={({ pressed }) => [styles.card, pressed && styles.pressed]}
+    >
+      {content}
     </Pressable>
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((colors) => ({
   card: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -104,10 +123,8 @@ const styles = StyleSheet.create({
   metaRow: { flexDirection: 'row', gap: spacing.md, marginTop: spacing.xxs, alignItems: 'center' },
   meta: { color: colors.textMuted, fontSize: fontSizes.xs },
   badge: { fontSize: fontSizes.xs, fontWeight: fontWeights.semibold },
-});
-
-const badgeTones = StyleSheet.create({
+  // Badge tones.
   neutral: { color: colors.textMuted },
   warning: { color: colors.warning },
   success: { color: colors.success },
-});
+}));

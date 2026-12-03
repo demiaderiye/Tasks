@@ -1,8 +1,16 @@
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 
-import { borderWidths, colors, fontSizes, fontWeights, radius, spacing } from '@/constants/theme';
+import {
+  MIN_TOUCH_SIZE,
+  borderWidths,
+  fontSizes,
+  fontWeights,
+  radius,
+  spacing,
+} from '@/constants/theme';
+import { createThemedStyles } from '@/features/appearance/theme';
 import {
   formatDisplayDate,
   formatTime,
@@ -37,6 +45,7 @@ export function DateTimeField({
   minDate,
   maxDate,
 }: DateTimeFieldProps) {
+  const styles = useStyles();
   const [open, setOpen] = useState(false);
   const display = value ? (mode === 'date' ? formatDisplayDate(value) : formatTime(value)) : null;
   const pickerValue = value
@@ -58,7 +67,12 @@ export function DateTimeField({
           <Text style={display ? styles.value : styles.placeholder}>{display ?? placeholder}</Text>
         </Pressable>
         {clearable && value ? (
-          <Pressable accessibilityRole="button" onPress={() => onChange(null)} style={styles.clear}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Clear ${label}`}
+            onPress={() => onChange(null)}
+            style={styles.clear}
+          >
             <Text style={styles.clearText}>Clear</Text>
           </Pressable>
         ) : null}
@@ -81,7 +95,7 @@ export function DateTimeField({
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((colors) => ({
   container: { gap: spacing.xs },
   label: { color: colors.text, fontWeight: fontWeights.semibold },
   row: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
@@ -96,7 +110,7 @@ const styles = StyleSheet.create({
   fieldError: { borderColor: colors.danger },
   value: { color: colors.text, fontSize: fontSizes.lg },
   placeholder: { color: colors.textMuted, fontSize: fontSizes.lg },
-  clear: { padding: spacing.sm },
+  clear: { minHeight: MIN_TOUCH_SIZE, justifyContent: 'center', paddingHorizontal: spacing.sm },
   clearText: { color: colors.primary, fontWeight: fontWeights.semibold },
   error: { color: colors.danger, fontSize: fontSizes.sm },
-});
+}));

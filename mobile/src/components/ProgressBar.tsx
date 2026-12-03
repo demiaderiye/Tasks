@@ -1,21 +1,18 @@
-import { StyleSheet, View } from 'react-native';
+import { View } from 'react-native';
 
-import { colors, radius } from '@/constants/theme';
+import { radius } from '@/constants/theme';
+import { createThemedStyles } from '@/features/appearance/theme';
+
+const TRACK_HEIGHT = 8;
 
 interface ProgressBarProps {
   /** 0..1; values outside are clamped. */
   ratio: number;
-  color?: string;
-  height?: number;
   accessibilityLabel?: string;
 }
 
-export function ProgressBar({
-  ratio,
-  color = colors.success,
-  height = 8,
-  accessibilityLabel,
-}: ProgressBarProps) {
+export function ProgressBar({ ratio, accessibilityLabel }: ProgressBarProps) {
+  const styles = useStyles();
   const percent = Math.round(Math.min(1, Math.max(0, ratio)) * 100);
   return (
     <View
@@ -24,14 +21,19 @@ export function ProgressBar({
       accessibilityRole="progressbar"
       accessibilityLabel={accessibilityLabel}
       accessibilityValue={{ min: 0, max: 100, now: percent }}
-      style={[styles.track, { height }]}
+      style={styles.track}
     >
-      <View style={[styles.fill, { width: `${percent}%`, backgroundColor: color }]} />
+      <View style={[styles.fill, { width: `${percent}%` }]} />
     </View>
   );
 }
 
-const styles = StyleSheet.create({
-  track: { borderRadius: radius.pill, backgroundColor: colors.chip, overflow: 'hidden' },
-  fill: { height: '100%' },
-});
+const useStyles = createThemedStyles((colors) => ({
+  track: {
+    height: TRACK_HEIGHT,
+    borderRadius: radius.pill,
+    backgroundColor: colors.chip,
+    overflow: 'hidden',
+  },
+  fill: { height: '100%', backgroundColor: colors.success },
+}));

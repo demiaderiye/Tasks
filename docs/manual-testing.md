@@ -135,35 +135,76 @@ Checked on the Android emulator on 2026-12-02 unless marked **Untested**.
 
 ### Upcoming
 
-Checked on the Android emulator on 2026-12-02 unless marked **Untested**.
+Checked on the Android emulator on 2026-12-02, and again after the Phase 2.1 changes on
+2026-12-03, unless marked **Untested**.
 
 - [x] The Upcoming tab opens on "Next 7 days": occurrences from tomorrow on, one section
-      per date, higher priority first; today's and overdue tasks are not listed.
-- [x] "Next 30 days" plus a category shows only that category's tasks; "Reset filters"
-      appears only while a filter is active and keeps the chosen range.
+      per date, higher priority first within a date (Urgent, High, Medium, Low); today's
+      and overdue tasks are not listed.
+- [x] The controls are one row: the range button (preset name and dates) and "Filters".
+      The range button opens a "Date range" sheet; Tomorrow, Next 7 days and Next 30 days
+      apply and close it, Custom keeps it open with From and To fields.
+- [x] Custom range: the pickers allow only tomorrow through 30 days ahead (on 2026-12-03:
+      Dec 4 to Jan 2; earlier and later days are disabled).
+- [x] Filters opens a sheet with Priority, Category, Type and Status. Choosing one
+      filters the list at once, the button shows the count ("Filters, 1 active" to
+      TalkBack), and "Reset filters" appears only while a filter is active and keeps the
+      chosen range.
+- [x] The Android back button closes either sheet and stays on Upcoming.
+- [x] All tasks uses the same Filters button and sheet (Priority, Category, Status); the
+      search field stays on the screen.
 - [x] Complete a future one-time task from its details: it leaves the default list and
       appears under "Completed early" as Done.
 - [x] Tapping a row opens the task details.
-- [x] In airplane mode the list still shows the synced occurrences.
-- [ ] **Untested:** "Custom" range: the pickers allow only tomorrow through 30 days
-      ahead, and an end before the start shows an explanation instead of a list.
+- [x] In airplane mode the list still shows the synced occurrences, and changing the range
+      and filters works.
+- [ ] **Untested:** an end before the start shows an explanation instead of a list.
 - [ ] **Untested:** with no tasks in the range the screen says "Nothing coming up"; with
       filters that match nothing it says "Nothing matches" and suggests resetting them.
 
 ### Weekly completion rate
 
-Checked on the Android emulator on 2026-12-02.
+Checked on the Android emulator on 2026-12-02 and 2026-12-03.
 
 - [x] Today shows "N remaining" beside the done count, and a "Week of Mon, …" card with
-      the percent, "X of Y scheduled tasks done" and one bar per weekday (days after
-      today are outlined).
+      the percent, "X of Y scheduled tasks done" and one bar per weekday.
+- [x] Each kind of day looks different without relying on color: all done is a full bar
+      with a check mark, some done a partly filled bar, none done an empty outlined bar,
+      nothing scheduled a dash, and days after today a dashed outline. TalkBack reads each
+      day in full (e.g. "Wednesday: 1 of 2 done", "Tuesday: nothing scheduled").
 - [x] Complete a task offline: the card keeps the last fetched values and says "Changes
       waiting to sync are not counted yet."
 - [x] Reconnect: after the automatic sync the card shows the new rate and the note goes.
 
+### Appearance
+
+Checked on the Android emulator (Android 16) on 2026-12-03.
+
+- [x] Settings → Appearance offers System, Light and Dark; System is selected on a new
+      install.
+- [x] Dark applies at once to the screens, tab bar, headers, status bar icons, the sheets
+      and the native date picker.
+- [x] Force-stop and reopen the app: the chosen theme is used from the first screen.
+- [x] With System chosen, switching the device to dark mode while the app is open changes
+      the app; with Light chosen, a dark device keeps the app light.
+- [ ] **Untested:** a confirmation dialog (e.g. deleting a category) in dark mode.
+- Known: the splash screen is always light.
+
 ### Accessibility
-- [ ] **Untested:** turn on TalkBack and go through Today and a task form. Every control
-      is read out by name, including the "busy" state while saving.
+
+Checked on the Android emulator on 2026-12-03 unless marked **Untested**.
+
+- [x] Font size 1.3× and 2.0× (Settings → Display → Font size): Today, the weekly card,
+      Upcoming and the filter sheet stay readable; at 2.0× the range button wraps onto
+      more lines and the tab labels are shortened with "…".
+- [x] Changing the font size while the app is open shows no sync error (Android restarts
+      the screen; before 2026-12-03 this showed "Something went wrong").
+- [x] With TalkBack on: switching tabs moves focus to the screen title, opening a task
+      moves it to the back button, and opening the Filters sheet moves it into the sheet.
+- [ ] **Untested:** with TalkBack, swipe through Today, Upcoming, both sheets and a task
+      form: every control is read out by name (including the "busy" state while saving),
+      focus never reaches the screen behind an open sheet, and the dimmed area behind
+      a sheet is not announced.
 
 ## Not testable by hand
 

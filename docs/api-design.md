@@ -32,7 +32,7 @@ Live OpenAPI schema: `GET /api/v1/schema/` · Swagger UI: `/api/v1/docs/`.
 | GET/PATCH | `/tasks/{id}/` | Read / partially update. `recurrence` is validated as a whole object. |
 | POST | `/tasks/{id}/archive/`, `/tasks/{id}/unarchive/` | Idempotent archive state changes. |
 | GET | `/tasks/{id}/history/` | Paginated completion history, including reopened completions. |
-| GET | `/occurrences/today/` | `{date, due_today[], overdue[], summary}` in the user's timezone. |
+| GET | `/occurrences/today/` | `{date, due_today[], overdue[], summary}` in the user's timezone. Each list: higher priority first, then due time (untimed last), title, occurrence key; `overdue` by date first (docs/architecture.md §3b, "List order"). |
 | GET | `/occurrences/upcoming/` | Paginated future occurrences in a bounded local-date range, each with its task summary (below). |
 | GET | `/occurrences/{id}/` | One occurrence with derived `state`. |
 | POST | `/occurrences/{id}/complete/` | `{completed_at?}` → `{completion, occurrence}`: 201 created, or 200 if already completed. |
@@ -43,6 +43,7 @@ Live OpenAPI schema: `GET /api/v1/schema/` · Swagger UI: `/api/v1/docs/`.
 
 **Task list filters:** `search`, `category`, `priority`, `difficulty`, `recurring`,
 `status` = `open` | `completed` | `archived` | `all` (default: active tasks only).
+The list is ordered by priority (highest first), then newest, then id.
 
 ## Task representation
 

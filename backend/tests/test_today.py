@@ -1,11 +1,11 @@
-from datetime import timedelta
+from datetime import time, timedelta
 
 import pytest
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
-from apps.tasks.models import TaskCompletion, TaskSchedule
+from apps.tasks.models import TaskCompletion, TaskPriority, TaskSchedule
 from apps.tasks.services import set_task_archived
 from tests.conftest import NOW, TODAY
 from tests.factories import daily, make_task, occurrence_of
@@ -40,6 +40,76 @@ def test_today_lists_due_overdue_and_summary(user, auth_client, other_user, froz
     # Daily's earlier occurrences are missed (superseded), not overdue.
     assert titles(body["overdue"]) == ["Late bill"]
     assert body["summary"] == {"scheduled": 2, "completed": 0, "overdue": 1}
+
+
+def in_order(entries) -> list[str]:
+    return [entry["task"]["title"] for entry in entries]
+
+
+class TestOrder:
+    """Higher priority first, then due time (untimed last), title and occurrence key; the
+    app sorts its local lists the same way (taskRepository OCCURRENCE_ORDER)."""
+
+    def test_higher_priority_comes_first_whatever_the_due_time(self, user, auth_client):
+        make_task(
+            user, title="Low early", due_date=TODAY, due_time=time(7), priority=TaskPriority.LOW
+        )
+        make_task(user, title="Urgent untimed", due_date=TODAY, priority=TaskPriority.URGENT)
+        make_task(
+            user, title="High late", due_date=TODAY, due_time=time(18), priority=TaskPriority.HIGH
+        )
+        make_task(
+            user, title="High early", due_date=TODAY, due_time=time(9), priority=TaskPriority.HIGH
+        )
+        make_task(user, title="Medium B", due_date=TODAY, priority=TaskPriority.MEDIUM)
+        make_task(user, title="Medium A", due_date=TODAY, priority=TaskPriority.MEDIUM)
+
+        body = auth_client.get(TODAY_URL).json()
+
+        assert in_order(body["due_today"]) == [
+            "Urgent untimed",
+            "High early",
+            "High late",
+            "Medium A",
+            "Medium B",
+            "Low early",
+        ]
+
+    def test_identical_tasks_keep_a_stable_order(self, user, auth_client):
+        tasks = [make_task(user, title="Same", due_date=TODAY) for _ in range(4)]
+        expected = sorted(f"{task.id}:{TODAY.isoformat()}" for task in tasks)
+
+        first = auth_client.get(TODAY_URL).json()["due_today"]
+        second = auth_client.get(TODAY_URL).json()["due_today"]
+
+        assert [entry["id"] for entry in first] == expected
+        assert [entry["id"] for entry in second] == expected
+
+    def test_overdue_is_by_date_then_priority(self, user, auth_client, frozen_time):
+        frozen_time.move_to(NOW - timedelta(days=3))
+        make_task(
+            user, title="Older low", due_date=TODAY - timedelta(days=3), priority=TaskPriority.LOW
+        )
+        make_task(
+            user, title="Old low", due_date=TODAY - timedelta(days=1), priority=TaskPriority.LOW
+        )
+        make_task(
+            user,
+            title="Old urgent",
+            due_date=TODAY - timedelta(days=1),
+            priority=TaskPriority.URGENT,
+        )
+        frozen_time.move_to(NOW)
+
+        body = auth_client.get(TODAY_URL).json()
+
+        assert in_order(body["overdue"]) == ["Older low", "Old urgent", "Old low"]
+
+    def test_other_users_tasks_never_take_a_place(self, user, auth_client, other_user):
+        make_task(other_user, title="Not mine", due_date=TODAY, priority=TaskPriority.URGENT)
+        make_task(user, title="Mine", due_date=TODAY, priority=TaskPriority.LOW)
+
+        assert in_order(auth_client.get(TODAY_URL).json()["due_today"]) == ["Mine"]
 
 
 def test_summary_counts_completed(user, auth_client):

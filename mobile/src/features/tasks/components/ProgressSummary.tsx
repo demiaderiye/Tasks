@@ -1,7 +1,8 @@
-import { StyleSheet, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
 
 import { ProgressBar } from '@/components/ProgressBar';
-import { borderWidths, colors, fontSizes, fontWeights, radius, spacing } from '@/constants/theme';
+import { borderWidths, fontSizes, fontWeights, radius, spacing } from '@/constants/theme';
+import { createThemedStyles } from '@/features/appearance/theme';
 
 interface ProgressSummaryProps {
   completed: number;
@@ -11,6 +12,7 @@ interface ProgressSummaryProps {
 
 /** Today's tasks: done, remaining and overdue (counted from the local Today list). */
 export function ProgressSummary({ completed, scheduled, overdue }: ProgressSummaryProps) {
+  const styles = useStyles();
   const ratio = scheduled === 0 ? 0 : completed / scheduled;
   const remaining = scheduled - completed;
   return (
@@ -30,7 +32,7 @@ export function ProgressSummary({ completed, scheduled, overdue }: ProgressSumma
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((colors) => ({
   card: {
     backgroundColor: colors.surface,
     borderRadius: radius.lg,
@@ -43,4 +45,4 @@ const styles = StyleSheet.create({
   details: { flexDirection: 'row', gap: spacing.md },
   muted: { color: colors.textMuted },
   overdue: { color: colors.warning, fontWeight: fontWeights.semibold },
-});
+}));

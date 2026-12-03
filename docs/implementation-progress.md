@@ -120,7 +120,51 @@ Known limitations: offline, Upcoming reaches only the end of the last synced win
 past week's rate still changes when a late completion or a reopen happens; a day with
 nothing scheduled and a day with 0 of N done draw the same empty bar (their
 accessibility labels differ); the Today API orders lower priority first while the app
-orders higher first (pre-existing).
+orders higher first (pre-existing). Both fixed in Phase 2.1.
+
+## Phase 2.1: UI polish, themes and consistency (2026-12-03, branch `feat/ui-polish-and-themes`)
+
+PR #4 (Phase 2) was squash-merged as `13e026d` first; backend and mobile CI passed on
+`main`. Design: docs/architecture.md §3b ("List order") and §3c (themes, list controls).
+
+| # | Increment | Status | Verification |
+|---|---|---|---|
+| 1 | Themes: light and dark palettes with the same semantic keys in `constants/theme.ts`; components style themselves through `createThemedStyles` / `useColors`; Settings → Appearance (System, Light, Dark) stored on the device and applied with `Appearance.setColorScheme` before the first frame, so navigation, status bar, sheets and native pickers follow it; no backend field | Done | `theme.test.ts` (no raw values, WCAG contrast ≥ 4.5 for text pairs in both palettes), `theme.test.tsx`, `themePreference.test.ts`; emulator |
+| 2 | Upcoming controls in one row: a range button opening a "Date range" sheet (presets, custom range within the 30-day horizon) and a Filters button with the active count opening a shared `FilterSheet` (reset inside); All tasks uses the same sheet; Android back closes sheets | Done | `UpcomingControls.test.tsx` (both sheets through the real components, count, reset, Android back), `upcoming.test.ts` (`countActiveFilters`); emulator |
+| 3 | Weekly card: complete, partial, none done, nothing scheduled and not-yet-counted days differ by shape (check mark, fill, outline, dash, dashed outline), each with a full spoken description; server values and semantics unchanged | Done | `format.test.ts`, `WeeklyCompletionCard.test.tsx`; emulator (light, dark, 2.0× font) |
+| 4 | Priority order: every list puts higher priority first, then due time, title and occurrence key (Upcoming: date first; task lists: newest first), the same on server and in SQLite; stored values unchanged, no migration | Done | `test_today.py`, `test_upcoming.py`, `test_tasks_api.py` (fail on the old order); `taskOrdering.test.ts` runs the app's migrations and queries on Node's SQLite |
+| 5 | Phase 2 tidy-up: optional row action instead of a no-op, spoken row details (priority, difficulty, state), priority/frequency options from the generated definitions, dead code removed | Done | Jest |
+| 6 | Accessibility: 48 dp touch targets (`MIN_TOUCH_SIZE`) for buttons, chips, swatches and the clear/dismiss/edit/delete controls; names for unlabeled controls (swatch color names, "Clear From", "Dismiss sync notices") | Done | Jest; emulator, TalkBack partly (below) |
+| 7 | Fix found on the device: a font size change restarts the Android activity, the root remounts and `SQLiteProvider` closes the database under a running sync, which then showed "Something went wrong" and raised an unhandled "Access to closed resource". The unmounted sync coordinator now drops that run | Done | `useSyncCoordinator.test.ts` (fails on the old code); emulator |
+| 8 | Docs: architecture §3b–3c, API (list order), CLAUDE.md (theming rule), manual testing | Done | — |
+
+Results (2026-12-03): backend **320 tests pass** (314 before), ruff/format/mypy strict
+clean, Django check clean, OpenAPI valid (20 paths), no missing migrations, client
+definitions current. Mobile **176 tests in 26 suites pass** (106 before), tsc, ESLint
+(0 warnings) and Prettier clean.
+
+Android emulator (Android 16, development build, local API on 8001), checked by hand and
+with screenshots; details in docs/manual-testing.md (Upcoming, Weekly completion rate,
+Appearance, Accessibility):
+- Upcoming: one-row controls; order Urgent, High (18:00), Medium, Low (07:00) on one date,
+  matching the server's response; range sheet presets and Custom (pickers bounded to
+  Dec 4 – Jan 2 on Dec 3); Filters count, reset, Android back; offline range and filter
+  changes.
+- Weekly card: Mon full with a check, Tue dash, Wed partial, Thu outlined, Fri–Sun
+  dashed; each day's spoken description present in the accessibility tree.
+- Themes: Dark applied at once (status bar, tab bar, sheets, native date picker) and kept
+  after a force-stop; System followed the device's dark mode while open; Light overrode a
+  dark device.
+- Font size 1.3× and 2.0×: layouts hold; tab labels shorten at 2.0× (default tab bar).
+- Offline completion queued ("1 change(s) will sync"), synced on reconnect (75%).
+- TalkBack: enabled, focus moved to the screen title on tab change, to the back button on
+  opening a task and into the Filters sheet on opening it. Swipe navigation and spoken
+  output were not checked (adb-injected gestures are not reliable under TalkBack).
+
+Known limitations: the splash screen is always light; the theme preference is stored per
+device (in SecureStore, which sign-out does not clear, unlike SQLite); a dev build logs
+"configured linking in multiple places" after an activity restart (expo-router remount,
+development only); at 2.0× font the tab labels are truncated.
 
 ## RPG history (before 2026-12-02)
 
@@ -254,8 +298,9 @@ stale "busy" description after loading ended.
 
 - Android builds on Windows need SDK CMake 3.31+ (`cmake.dir` in `android/local.properties`)
   because of long paths; see docs/development.md.
-- Not exercised on a device: a physical Android phone, TalkBack end-to-end, the date/time
-  pickers, a sync conflict (`stale_update`) from two devices, release (non-debug) builds.
+- Not exercised on a device: a physical Android phone, TalkBack end-to-end (swipe order
+  and speech), the time picker, a sync conflict (`stale_update`) from two devices,
+  release (non-debug) builds.
 - iOS was not built or run (Windows host).
 - Category management is online-only; tasks created offline can only use already-synced
   categories.
@@ -265,14 +310,15 @@ stale "busy" description after loading ended.
   Pre-existing (same code in the RPG project), found on the emulator 2026-12-02.
 - Once, right after a relaunch with an expired access token, Today showed a generic
   "Something went wrong" sync notice (2026-11-13). The server log showed only 401s and
-  successful retries; it did not recur and the cause is not identified.
+  successful retries; it did not recur and the cause is not identified. An activity
+  restart produces the same notice (fixed 2026-12-03, Phase 2.1 increment 7); whether
+  that was the cause then is not confirmed.
 
 ## Next steps
 
 1. Exercise the remaining device gaps using the **Untested** items in
-   docs/manual-testing.md.
+   docs/manual-testing.md (TalkBack swipe-through first).
 2. Choose the real application ID before any store release (docs/standalone-split.md §3).
-3. Investigate the one-off startup sync notice (token-refresh race suspected).
-4. Phase 2 follow-ups: compact the Upcoming controls (they take much of the screen),
-   distinguish "nothing scheduled" from "none done" in the day bars, and align the Today
-   API's priority order with the app's.
+3. A dark splash screen (`expo-splash-screen` `dark` settings, needs a native rebuild).
+4. Next feature phase, from the deferred list: reminders and notifications polish or
+   subtasks, one at a time.

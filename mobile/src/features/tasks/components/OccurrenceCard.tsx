@@ -11,7 +11,8 @@ interface OccurrenceCardProps {
   today: IsoDate;
   categoryColor?: string | null;
   onToggle: (entry: OccurrenceEntry) => void;
-  onOpen: (entry: OccurrenceEntry) => void;
+  /** Omitted where the row should not open anything (the task's own history). */
+  onOpen?: (entry: OccurrenceEntry) => void;
   /** Show the occurrence date instead of the task's schedule (e.g. in task history). */
   showDate?: boolean;
 }
@@ -48,7 +49,7 @@ export function OccurrenceCard({
       categoryColor={categoryColor}
       badge={{ label: STATE_LABELS[state], tone: stateTone(state) }}
       completion={{ checked, disabled: !enabled, onToggle: () => onToggle(entry) }}
-      onPress={() => onOpen(entry)}
+      onPress={onOpen ? () => onOpen(entry) : undefined}
     />
   );
 }
