@@ -195,13 +195,24 @@ export async function getMeta(db: SQLiteDatabase, key: string): Promise<string |
   return row?.value ?? null;
 }
 
-export async function setMeta(db: SQLiteDatabase, key: string, value: string): Promise<void> {
-  await serializeWrite(db, () =>
-    db.runAsync(
+/**
+ * `stillCurrent` is for values fetched from the server: checked when the write's turn
+ * comes, so a value from a session that has since ended (a sign-out's clearing may be
+ * queued ahead) is not written.
+ */
+export async function setMeta(
+  db: SQLiteDatabase,
+  key: string,
+  value: string,
+  stillCurrent: () => boolean = () => true,
+): Promise<void> {
+  await serializeWrite(db, async () => {
+    if (!stillCurrent()) return;
+    await db.runAsync(
       'INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
       [key, value],
-    ),
-  );
+    );
+  });
 }
 
 export async function deleteMeta(db: SQLiteDatabase, key: string): Promise<void> {

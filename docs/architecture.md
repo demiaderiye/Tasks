@@ -299,13 +299,32 @@ each has its own spoken description. The headline percentage is the server's.
   only once for requests rejected with the same token. A failed write rolls back and
   releases the queue; a transaction's own helpers write through its `txn`, so nothing
   waits on itself.
-- **A sync answer belongs to the account that asked.** A sync records the cached
-  profile's id when it starts and applies the response only if, inside the write
-  transaction, the id is still the same. Otherwise a sign-out (which empties the
-  database) while the request was out would let the late answer write the old account's
-  tasks and cursor into the empty database, where the next account to sign in would see
-  them: with no cached profile left, sign-in has nothing to compare against and clears
-  nothing (found and fixed in the Phase 3 approval review).
+- **Session isolation.** Work started in one authentication session writes nothing
+  once that session has ended (CLAUDE.md). `tokenStorage` numbers the sessions in memory:
+  every sign-in and every sign-out or expiry starts a new one, so a sign-out followed by
+  a sign-in as the same account is still a different session (an account id can't tell
+  them apart). Found in the Phase 3 approval review, where a late sync answer could land
+  in the database a sign-out had just emptied and be seen by the next account:
+  - The sync takes `sessionCheck()` when it starts and applies an answer only if it
+    still holds, checked inside the write transaction. Sign-out ends the session before
+    queueing its clearing, so either the answer commits first (and is cleared) or it sees
+    the session has ended. A dropped answer drops no local change: the outbox keeps its
+    operations and resending is idempotent.
+  - Server values written after a request (profile, streaks, weekly rate) carry the
+    check into `setMeta`, which evaluates it when the write's turn comes; the profile
+    mutation's `onSuccess` checks it before touching the query cache. Queries in flight
+    are cancelled by `queryClient.clear()`.
+  - A token refresh belongs to its session: its tokens are stored only if the session is
+    still current (`saveRefreshed`, serialized with `save` and `clear`), only requests
+    of that session share it, and a request of an ended session never calls the
+    auth-failure handler. Otherwise a refresh answered after sign-out would restore the
+    old tokens, or overwrite the next account's.
+  - `enqueueOperation` refuses an operation when local data has no signed-in account
+    (`SignedOutError`), so a change tapped while the sign-out clearing waits in the
+    write queue can't be sent later as the next account's.
+  - Notifications: sign-out disposes the reconciler and waits for its run before
+    cancelling; a new account's plan cancels other accounts' notifications, and a
+    response for another account is ignored.
 
 ## 4a. Notifications and task reminders
 

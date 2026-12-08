@@ -307,8 +307,9 @@ database was not reset.
 |---|---|---|---|
 | 1 | Pending-notification limit per platform: Android 200, iOS 60 (`PENDING_NOTIFICATION_LIMITS`, resolved once in `constants/notifications.ts`, passed to the pure planner as `pendingLimit`; coverage reports the limit it applied and the warning names it). Horizon 14 days, sync window 30 days, 5 rules per task and the 7-day offset unchanged | Done | `notifications.test.ts`, `reminderPlan.test.ts` (Android boundaries, iOS schedule a prefix of Android's, dailies and snoozes share the 200), `ReminderTiming.test.tsx` (warning at both limits); emulator (below) |
 | 2 | Local network exposure: PostgreSQL published on `127.0.0.1` and `[::1]` only; `runserver` defaults to `127.0.0.1:8001` (`apps/core`'s command, first in `INSTALLED_APPS`); LAN opt-in documented | Done | `test_dev_server.py`; `docker ps`, `Get-NetTCPConnection`; emulator through 10.0.2.2 and `adb reverse` |
-| 3 | SQLite write-serialization review; a sign-out during a sync could let the late answer write the old account's data into the emptied database (fixed: the answer is applied only if the account is unchanged, checked inside the write transaction) | Done | `syncConcurrency.test.ts` (fails on the old code; failed-write test fails if the queue isn't released) |
-| 4 | Docs: architecture §4 and §4a, development (network exposure, Metro), manual testing, README, CLAUDE.md | Done | — |
+| 3 | SQLite write-serialization review: failed writes release the queue, no nested waits, one connection | Done | `syncConcurrency.test.ts` (fails if the queue isn't released) |
+| 4 | Session isolation (below): work of an ended authentication session can't change tokens, local data, cursors, caches or notifications, including after a sign-in as the same account; permanent rule in CLAUDE.md | Done | `syncConcurrency.test.ts` (sign-out, switch to B, back to A; a change queued behind the clearing; late server values), `client.test.ts` (refresh after sign-out, after a switch, no shared refresh); each fails with its guard removed or on the old client |
+| 5 | Docs: architecture §4 and §4a, development (network exposure, Metro), manual testing, README, CLAUDE.md | Done | — |
 
 **Why 200 on Android.** Android documents no limit on scheduled notifications, but each
 pending one is an AlarmManager alarm, and AOSP refuses more than 500 per app
@@ -341,13 +342,31 @@ notifications and clears data through the same queue; a remount gets a new datab
 object and a fresh queue, and the unmounted sync coordinator ignores its run. Token
 refresh is shared by concurrent requests (`client.test.ts`); the outbox is written in
 the same transaction as the local change; a notification's Complete action uses the
-normal completion command. One gap found: the sign-out race above (pre-existing since
-Phase 1; the account check is now part of the sync transaction).
+normal completion command.
+
+**Session isolation** (owner-requested verification before merging; all gaps were
+pre-existing, since Phase 1). Found: (1) a sync answered after a sign-out wrote the old
+account's data and cursor into the emptied database, where the next account would see
+it; (2) a refresh answered after a sign-out stored the old tokens again, or overwrote
+the next account's, and a request of the new session could join the old session's
+refresh; (3) a stale request's failed refresh could end the new session; (4) profile,
+streak and weekly-rate answers could be cached after the clearing; (5) a change tapped
+while the clearing waited in the write queue landed in the emptied database and would
+have been sent as the next account's. An account-id check (the first fix) missed (1)
+for a sign-in as the same account. Fix, on the existing pieces: `tokenStorage` numbers
+authentication sessions in memory (each sign-in, sign-out and expiry starts one); the
+sync, refresh and cached server values re-check their session inside the serialized
+write (`writeTransaction`, `setMeta`, the token write queue); `enqueueOperation` needs a
+signed-in account. Notifications were already safe (the reconciler is disposed and
+awaited before cancelling; other accounts' notifications are cancelled or ignored), and
+TanStack cancels queries in flight on `queryClient.clear()`. A refresh token discarded
+this way is never stored and expires on the server.
 
 **Results (2026-12-08).** Backend **356 tests pass** (one added), ruff/format, strict
 mypy, `check`, no missing migrations, OpenAPI valid, client definitions current (the
 limits are mobile constants, not generated). Mobile **342 tests in 38 suites pass**,
-tsc, ESLint (0 warnings), Prettier clean. `expo-doctor` still fails only its version
+tsc, ESLint (0 warnings), Prettier clean; with session isolation, **349 tests**.
+`expo-doctor` still fails only its version
 check (`expo` 58.1.1 and 6 newer SDK 58 patch releases); upgrades deferred, nothing
 suppressed. Emulator (Android 16, existing development build, no reinstall):
 docs/manual-testing.md, "Pending-notification capacity". The temporary account

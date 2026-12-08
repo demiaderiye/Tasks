@@ -3,6 +3,7 @@ import { useSQLiteContext } from 'expo-sqlite';
 
 import { apiRequest } from '@/api/client';
 import type { StreakSummary } from '@/api/types';
+import { tokenStorage } from '@/features/auth/tokenStorage';
 import { queryKeys } from '@/features/tasks/queryKeys';
 import { fetchWithOfflineCache, metaJsonCache, type CachedEntry } from '@/storage/jsonCache';
 
@@ -16,8 +17,9 @@ export function useStreaks() {
   return useQuery({
     queryKey: queryKeys.streaks(),
     queryFn: () =>
-      fetchWithOfflineCache(metaJsonCache<CachedEntry<StreakSummary>>(db, 'streaks'), () =>
-        apiRequest<StreakSummary>('/streaks/'),
+      fetchWithOfflineCache(
+        metaJsonCache<CachedEntry<StreakSummary>>(db, 'streaks', tokenStorage.sessionCheck()),
+        () => apiRequest<StreakSummary>('/streaks/'),
       ),
   });
 }

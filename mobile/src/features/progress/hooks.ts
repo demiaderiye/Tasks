@@ -3,6 +3,7 @@ import { useSQLiteContext } from 'expo-sqlite';
 
 import { apiRequest } from '@/api/client';
 import type { WeeklyCompletion } from '@/api/types';
+import { tokenStorage } from '@/features/auth/tokenStorage';
 import { useToday } from '@/features/tasks/hooks';
 import { queryKeys } from '@/features/tasks/queryKeys';
 import { fetchWithOfflineCache, metaJsonCache, type CachedEntry } from '@/storage/jsonCache';
@@ -20,7 +21,11 @@ export function useWeeklyCompletion() {
     queryKey: queryKeys.weeklyCompletion(today),
     queryFn: () =>
       fetchWithOfflineCache(
-        metaJsonCache<CachedEntry<WeeklyCompletion>>(db, 'weekly-completion'),
+        metaJsonCache<CachedEntry<WeeklyCompletion>>(
+          db,
+          'weekly-completion',
+          tokenStorage.sessionCheck(),
+        ),
         () => apiRequest<WeeklyCompletion>('/weekly-completion/'),
       ),
   });

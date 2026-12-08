@@ -57,6 +57,8 @@ function startServer(): FakeServer {
     const access = headers.Authorization?.replace('Bearer ', '') ?? null;
     if (path === '/auth/refresh/') {
       state.refreshCalls += 1;
+      await held.get(path);
+      held.delete(path);
       if (state.failRefreshWith === 'network') throw new TypeError('Network request failed');
       const { refresh } = JSON.parse(String(init?.body)) as { refresh: string };
       if (!state.validRefresh.delete(refresh)) return unauthorized(); // used or unknown
@@ -135,5 +137,64 @@ describe('apiRequest with an expired access token', () => {
 
     expect(authFailures).toBe(0);
     expect(await tokenStorage.getRefresh()).toBe('refresh-0');
+  });
+});
+
+/** Session isolation (CLAUDE.md): a refresh belongs to the session that started it. */
+describe('a token refresh that outlives its session', () => {
+  async function untilRefreshSent() {
+    while (server.refreshCalls === 0) await new Promise((resolve) => setTimeout(resolve, 1));
+  }
+
+  it('does not bring the tokens back after a sign-out', async () => {
+    const releaseRefresh = server.hold('/auth/refresh/');
+    const request = apiRequest('/sync/');
+    await untilRefreshSent();
+
+    await tokenStorage.clear(); // sign-out while the refresh is out
+    releaseRefresh();
+
+    await expect(request).rejects.toBeInstanceOf(ApiError);
+    expect(await tokenStorage.getAccess()).toBeNull();
+    expect(await tokenStorage.getRefresh()).toBeNull();
+    // Nothing to end: the session the request belonged to is already over.
+    expect(authFailures).toBe(0);
+  });
+
+  it("neither overwrites nor serves another account's tokens after a switch", async () => {
+    const releaseRefresh = server.hold('/auth/refresh/');
+    const oldRequest = apiRequest('/sync/');
+    await untilRefreshSent();
+
+    server.validAccess.add('access-b');
+    await tokenStorage.save({ access: 'access-b', refresh: 'refresh-b' }); // B signs in
+    const newRequest = await apiRequest<{ access: string }>('/streaks/');
+    releaseRefresh();
+
+    await expect(oldRequest).rejects.toBeInstanceOf(ApiError);
+    expect(newRequest.access).toBe('access-b');
+    expect(await tokenStorage.getAccess()).toBe('access-b');
+    expect(await tokenStorage.getRefresh()).toBe('refresh-b');
+    expect(authFailures).toBe(0);
+  });
+
+  it("gives a request of the new session its own refresh, not the old session's", async () => {
+    const releaseRefreshes = server.hold('/auth/refresh/');
+    const oldRequest = apiRequest('/sync/');
+    await untilRefreshSent();
+
+    // The same account signs in again; its access token expires before the old refresh
+    // is answered.
+    server.validRefresh.add('refresh-again');
+    await tokenStorage.save({ access: 'expired-again', refresh: 'refresh-again' });
+    const newRequest = apiRequest<{ access: string }>('/streaks/');
+    while (server.refreshCalls < 2) await new Promise((resolve) => setTimeout(resolve, 1));
+    releaseRefreshes();
+
+    await expect(oldRequest).rejects.toBeInstanceOf(ApiError);
+    // access-1 went to the old session's refresh and was dropped; access-2 is the new one's.
+    expect((await newRequest).access).toBe('access-2');
+    expect(await tokenStorage.getRefresh()).toBe('refresh-2');
+    expect(authFailures).toBe(0);
   });
 });

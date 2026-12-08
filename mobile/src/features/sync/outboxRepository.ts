@@ -2,6 +2,7 @@ import { randomUUID } from 'expo-crypto';
 import type { SQLiteBindValue, SQLiteDatabase } from 'expo-sqlite';
 
 import type { OperationType, Uuid } from '@/api/types';
+import { getCachedProfile } from '@/features/settings/profileCache';
 import { assertNever } from '@/lib/assertNever';
 import { serializeWrite } from '@/storage/database';
 
@@ -41,8 +42,22 @@ async function readEntries(
   return rows.map(toEntry);
 }
 
-/** Call inside the same transaction as the local write it describes. */
+/** A local change made with no account signed in here (after a sign-out's clearing). */
+export class SignedOutError extends Error {
+  constructor() {
+    super('No account is signed in on this device.');
+    this.name = 'SignedOutError';
+  }
+}
+
+/**
+ * Call inside the same transaction as the local write it describes. Throws
+ * `SignedOutError`, rolling the change back, when local data has no account: a change
+ * tapped while a sign-out's clearing waited in the write queue would otherwise land in the
+ * emptied database and be sent as the next account's.
+ */
 export async function enqueueOperation(db: SQLiteDatabase, operation: NewOperation): Promise<void> {
+  if ((await getCachedProfile(db)) === null) throw new SignedOutError();
   const plan = planEnqueue(await readEntries(db), operation);
   switch (plan.kind) {
     case 'append':

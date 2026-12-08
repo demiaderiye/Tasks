@@ -1,6 +1,8 @@
 import { describe, expect, it } from '@jest/globals';
 import type { SQLiteBindValue, SQLiteDatabase } from 'expo-sqlite';
 
+import type { Profile } from '@/api/types';
+import { cacheProfile } from '@/features/settings/profileCache';
 import { migrateDatabase } from '@/storage/database';
 import { nodeDatabase } from '@/testing/nodeDatabase';
 import { addTaskWithOccurrences, offset } from '@/testing/reminderFixtures';
@@ -114,6 +116,7 @@ describe('reminder reads', () => {
   async function seeded() {
     const db = nodeDatabase();
     await migrateDatabase(db);
+    await cacheProfile(db, { id: 1 } as Profile); // signed in, so the completion can queue
     await addTaskWithOccurrences(db, 'a', [offset(15)], ['2026-11-13', '2026-11-14', '2026-11-20']);
     await addTaskWithOccurrences(db, 'none', [], ['2026-11-13']);
     await addTaskWithOccurrences(db, 'archived', [offset(15)], ['2026-11-13']);

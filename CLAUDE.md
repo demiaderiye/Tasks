@@ -52,6 +52,29 @@ and *current* streak (always computed) vs *longest* streak (stored, never lowere
   `USE_EXACT_ALARM`), shown as it is, with no app toggle; Expo's scheduled list doesn't
   prove an alarm exists, so the first reconcile of each process re-arms.
 
+### Session isolation (mobile, security requirement)
+Work started in one authentication session must never change tokens, local data, sync
+cursors, query caches or scheduled notifications after that session ends, even when the
+same account signs in again: an account id can't tell two sessions apart. Each sign-in and
+each sign-out or expiry starts a new session (`tokenStorage.session()` /
+`sessionCheck()`, docs/architecture.md §4).
+- Anything asynchronous that writes after an `await` on the network (sync answers,
+  refreshed tokens, cached server values, profile, mutation `onSuccess` cache updates)
+  takes a `sessionCheck()` before the request and re-checks it inside the same
+  serialized write (`writeTransaction`, `setMeta`'s check, `saveRefreshed`), never before
+  queueing it.
+- Requests of an ended session never call the auth-failure handler and never share a
+  token refresh with the current session.
+- Outbox operations need a signed-in account in local data (`enqueueOperation` throws
+  `SignedOutError`), so nothing queued behind a sign-out is sent as the next account's.
+- Sign-out keeps its order: end the session (`tokenStorage.clear`), cancel notifications
+  (waits for a reconcile in flight), clear SQLite, clear the query cache. An expired
+  session ends the session but keeps local data, so dropping a stale answer must never
+  drop a local change (the outbox keeps it; resending is idempotent).
+- New features that write asynchronously get a regression test for a sign-out and for
+  a sign-in as the same account before the answer arrives (`syncConcurrency.test.ts`,
+  `client.test.ts`).
+
 ### Server-computed values
 - The mobile client is untrusted: streaks, the weekly completion rate and every other
   derived value are computed on the server; the app only displays them.
