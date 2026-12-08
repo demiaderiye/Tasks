@@ -16,9 +16,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { apiRequest } from '@/api/client';
-import type { SyncResponse } from '@/api/types';
+import type { Profile, SyncResponse } from '@/api/types';
 import { completeOccurrence } from '@/features/tasks/taskCommands';
-import { getMeta, migrateDatabase } from '@/storage/database';
+import { cacheProfile } from '@/features/settings/profileCache';
+import { clearUserData, getMeta, migrateDatabase, writeTransaction } from '@/storage/database';
 import { metaJsonCache } from '@/storage/jsonCache';
 import { addTaskWithOccurrences } from '@/testing/reminderFixtures';
 import { nodeDatabase } from '@/testing/nodeDatabase';
@@ -29,6 +30,13 @@ import { synchronize } from './syncEngine';
 jest.mock('@/api/client', () => ({ apiRequest: jest.fn() }));
 
 const DAY = '2026-12-10';
+const PROFILE: Profile = {
+  id: 7,
+  email: 'a@example.test',
+  display_name: 'A',
+  date_joined: '2026-12-01T00:00:00Z',
+  settings: { timezone: 'UTC' },
+};
 let directory: string;
 let db: SQLiteDatabase;
 /** What a test does when the sync transaction reaches a statement; once. */
@@ -69,6 +77,8 @@ beforeEach(async () => {
   });
   await migrateDatabase(db);
   await addTaskWithOccurrences(db, 'a', [], [DAY]);
+  // Signed in: the sync only applies answers for the account cached here.
+  await cacheProfile(db, PROFILE);
   jest.mocked(apiRequest).mockResolvedValue(serverAnswer());
 });
 
@@ -116,5 +126,44 @@ describe('sync beside other writes', () => {
     expect(row?.completed_at).not.toBeNull();
     expect(await countPendingOperations(db)).toBe(1);
     expect(await getMeta(db, 'sync.cursor')).toBe('2026-12-10T12:00:00Z');
+  });
+
+  it('a sign-out while the sync waits for the server keeps the cleared data cleared', async () => {
+    let answer: (response: SyncResponse) => void = () => undefined;
+    jest.mocked(apiRequest).mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+
+    const sync = synchronize(db);
+    await Promise.resolve(); // the request is out
+    await clearUserData(db); // endSession, while the server is still answering
+    answer(serverAnswer());
+    await sync;
+
+    // The previous account's answer must not land in the cleared database, where the next
+    // account to sign in would see it (and continue from its cursor).
+    expect(await db.getAllAsync('SELECT id FROM categories')).toEqual([]);
+    expect(await getMeta(db, 'sync.cursor')).toBeNull();
+  });
+
+  it('a failed write rolls back and releases the queue for the next ones', async () => {
+    const failed = writeTransaction(db, async (txn) => {
+      await txn.runAsync(
+        `INSERT INTO outbox (operation_id, type, entity_id, payload, created_at)
+         VALUES ('doomed', 'task.update', 'a', '{}', 'now')`,
+      );
+      throw new Error('constraint broke halfway');
+    });
+    const queuedBehind = completeOccurrence(db, `a:${DAY}`);
+
+    await expect(failed).rejects.toThrow('constraint broke halfway');
+    await queuedBehind;
+    await metaJsonCache(db, 'weekly-completion').write({ percent: 50 });
+
+    // Only the completion's operation is queued: the failed one left nothing behind.
+    expect(await countPendingOperations(db)).toBe(1);
+    expect(await getMeta(db, 'weekly-completion')).toBe('{"percent":50}');
   });
 });

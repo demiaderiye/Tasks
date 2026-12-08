@@ -19,11 +19,7 @@
  * permission) and never revisits it, so a permission change must re-arm what is pending.
  */
 import type { IsoDate, TaskReminder, Uuid } from '@/api/types';
-import {
-  LATE_DELIVERY_GRACE_MINUTES,
-  MAX_PENDING_NOTIFICATIONS,
-  SCHEDULING_HORIZON_DAYS,
-} from '@/constants/notifications';
+import { LATE_DELIVERY_GRACE_MINUTES, SCHEDULING_HORIZON_DAYS } from '@/constants/notifications';
 import { REMINDER_MAX_MINUTES_BEFORE } from '@/constants/tasks';
 import {
   addDaysToIsoDate,
@@ -105,6 +101,8 @@ export interface PlanInput {
   permissionGranted: boolean;
   deviceTimeZone: string;
   precision: AlarmPrecision;
+  /** At most this many of the app's notifications pending (`MAX_PENDING_NOTIFICATIONS`). */
+  pendingLimit: number;
   /**
    * Schedule everything wanted again, unchanged or not: the OS may have dropped alarms
    * the notification store still lists. Set on the first reconcile of each app process.
@@ -132,6 +130,8 @@ export interface ReminderCoverage {
   completeUntil: Date;
   /** Null when `completeUntil` is the end of the scheduling horizon. */
   limitedBy: CoverageLimit | null;
+  /** The pending limit the plan applied, for explaining a `pending-limit`. */
+  pendingLimit: number;
 }
 
 export interface NotificationChanges {
@@ -427,6 +427,7 @@ function reminderCoverage(
   const pending = {
     pendingCount: fireTimes.length,
     lastFireAt: fireTimes.length > 0 ? new Date(Math.max(...fireTimes)) : null,
+    pendingLimit: input.pendingLimit,
   };
   if (limited) {
     // Chosen soonest first, so every reminder before the last one planned is pending.
@@ -461,7 +462,7 @@ export function planNotificationChanges(input: PlanInput): NotificationChanges {
   const kept = account === null ? [] : keptPending(input, account);
   const keptIds = new Set(kept.map((notification) => notification.identifier));
   const daily = input.permissionGranted ? dailyNotifications(input) : [];
-  const reminderBudget = Math.max(0, MAX_PENDING_NOTIFICATIONS - daily.length - kept.length);
+  const reminderBudget = Math.max(0, input.pendingLimit - daily.length - kept.length);
   // One more than fits, to tell whether the budget left any reminder out.
   const due = account === null ? [] : soonestDueReminders(input, reminderBudget + 1, keptIds);
   const limited = due.length > reminderBudget;

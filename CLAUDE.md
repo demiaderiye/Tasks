@@ -80,7 +80,9 @@ No Redis, Celery, microservices or Kubernetes.
 - `EXPO_PUBLIC_*` values are embedded in the app bundle, so never put secrets there.
   Tokens live in `expo-secure-store` only.
 - Local ports are 5434 (database) and 8001 (API) so this app runs beside the RPG project
-  (5433/8000); the Compose project name `task-app` keeps its own database volume.
+  (5433/8000); the Compose project name `task-app` keeps its own database volume. Both
+  listen on loopback only (Compose publishes `127.0.0.1` and `[::1]`; `runserver`
+  defaults to `127.0.0.1:8001` via `apps/core`); devices use `10.0.2.2` or `adb reverse`.
 - The backend connects as `task_app_user`, a non-superuser role that owns `task_app`
   and is created by `docker/postgres/initdb/10-app-role.sh`. Never put the container's
   superuser (`POSTGRES_USER`) in `backend/.env` or CI's `DATABASE_URL`.

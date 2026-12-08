@@ -267,7 +267,8 @@ accounts used for Phase 3 (`phase3.device@example.test`,
 `phase3-closeout@example.test`) and their data and tokens were deleted from the local
 database afterwards.
 
-**Scheduling limits** (unchanged; for an owner decision):
+**Scheduling limits** (as at the closeout; Android raised to 200 in the Phase 3
+approval, below):
 - 60 pending is this app's choice: iOS keeps at most 64 per app, Android has no
   documented limit (AOSP caps an app at 500 alarms). 60 covers task reminders, the two
   daily notifications and snoozes.
@@ -299,6 +300,59 @@ pre-migration backup (Documents/task-app-backups): every account had the old
 nothing; no undated one-time task has rules. The SQLite v4 upgrade (rules as JSON, queued
 operations rewritten) is covered by `database.test.ts`. No migration was rewritten and the
 database was not reset.
+
+### Phase 3 approval (2026-12-08, same branch, PR #6)
+
+| # | Increment | Status | Verification |
+|---|---|---|---|
+| 1 | Pending-notification limit per platform: Android 200, iOS 60 (`PENDING_NOTIFICATION_LIMITS`, resolved once in `constants/notifications.ts`, passed to the pure planner as `pendingLimit`; coverage reports the limit it applied and the warning names it). Horizon 14 days, sync window 30 days, 5 rules per task and the 7-day offset unchanged | Done | `notifications.test.ts`, `reminderPlan.test.ts` (Android boundaries, iOS schedule a prefix of Android's, dailies and snoozes share the 200), `ReminderTiming.test.tsx` (warning at both limits); emulator (below) |
+| 2 | Local network exposure: PostgreSQL published on `127.0.0.1` and `[::1]` only; `runserver` defaults to `127.0.0.1:8001` (`apps/core`'s command, first in `INSTALLED_APPS`); LAN opt-in documented | Done | `test_dev_server.py`; `docker ps`, `Get-NetTCPConnection`; emulator through 10.0.2.2 and `adb reverse` |
+| 3 | SQLite write-serialization review; a sign-out during a sync could let the late answer write the old account's data into the emptied database (fixed: the answer is applied only if the account is unchanged, checked inside the write transaction) | Done | `syncConcurrency.test.ts` (fails on the old code; failed-write test fails if the queue isn't released) |
+| 4 | Docs: architecture §4 and §4a, development (network exposure, Metro), manual testing, README, CLAUDE.md | Done | — |
+
+**Why 200 on Android.** Android documents no limit on scheduled notifications, but each
+pending one is an AlarmManager alarm, and AOSP refuses more than 500 per app
+(`max_alarms_per_uid`, read from the emulator's `dumpsys alarm`; vendors can lower it).
+200 leaves room for the alarms other libraries set. iOS keeps only the 64 soonest per
+app, so it stays at 60. Effect: 20 daily tasks × 2 reminders are covered for about 5
+days on Android (1.5 on iOS); 10 × 2: 10 days; 5 × 1 reaches the 14-day horizon.
+
+**Planning cost** (Node, the pure planner on the same machine, first plan / steady
+state): 20 tasks × 2 rules × 30 synced days 14 ms at 60 and 20 ms at 200; 50 × 3: 33 →
+40–44 ms; 150 × 2: about 75 ms either way; 150 × 5: about 163 ms either way (the walk
+stops once nothing later can make the cut). A second plan over the result changes
+nothing. On the emulator, re-arming 200 after a force-stop took about 3 s of native
+calls (all 200 within 7 s of launch, bundle loading included).
+
+**Network exposure.** Before: Compose published 5434 on all interfaces and the README,
+development and manual-testing docs started `runserver 0.0.0.0:8001`, so both were
+reachable from the local network (the emulator only needs the host's loopback). Now: `127.0.0.1:5434` and
+`[::1]:5434` (both, because "localhost" resolves to ::1 first on Windows and a refused
+IPv6 attempt costs 2 s before IPv4), and the API on `127.0.0.1:8001`. The container was
+recreated with the same named volume and credentials (backup first:
+`task_app_2026-12-08_before_localhost_binding.dump`); row counts and the
+`task_app_user` role (not superuser) unchanged. The RPG containers were not touched.
+
+**Write serialization review.** Every SQLite write goes through `writeTransaction` /
+`serializeWrite` on the one `SQLiteProvider` connection; repository writers take the
+transaction's `txn`, which has its own queue, so a transaction never waits on itself.
+A failed write rolls back and releases the queue (new test). Sign-out cancels
+notifications and clears data through the same queue; a remount gets a new database
+object and a fresh queue, and the unmounted sync coordinator ignores its run. Token
+refresh is shared by concurrent requests (`client.test.ts`); the outbox is written in
+the same transaction as the local change; a notification's Complete action uses the
+normal completion command. One gap found: the sign-out race above (pre-existing since
+Phase 1; the account check is now part of the sync transaction).
+
+**Results (2026-12-08).** Backend **356 tests pass** (one added), ruff/format, strict
+mypy, `check`, no missing migrations, OpenAPI valid, client definitions current (the
+limits are mobile constants, not generated). Mobile **342 tests in 38 suites pass**,
+tsc, ESLint (0 warnings), Prettier clean. `expo-doctor` still fails only its version
+check (`expo` 58.1.1 and 6 newer SDK 58 patch releases); upgrades deferred, nothing
+suppressed. Emulator (Android 16, existing development build, no reinstall):
+docs/manual-testing.md, "Pending-notification capacity". The temporary account
+(`phase3-approval@example.test`) was signed out on the emulator (its alarms cancelled)
+and deleted with its data and tokens. Not performed: a physical phone, iOS.
 
 ## RPG history (before 2026-12-02)
 
@@ -459,6 +513,5 @@ stale "busy" description after loading ended.
 2. Choose the real application ID before any store release (docs/standalone-split.md §3).
 3. A dark splash screen (`expo-splash-screen` `dark` settings, needs a native rebuild).
 4. Run the physical-phone reminder checklist (docs/manual-testing.md, "Reminders on a
-   physical phone"), and decide whether to raise the 60-notification cap on Android
-   (Phase 3 closeout, scheduling limits).
-5. Next feature phase, from the deferred list (e.g. subtasks), one at a time.
+   physical phone").
+5. Phase 4: calendar and agenda views.

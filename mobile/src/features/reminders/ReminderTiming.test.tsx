@@ -5,7 +5,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import type { ReactElement } from 'react';
 import { Linking, Platform } from 'react-native';
 
-import { MAX_PENDING_NOTIFICATIONS } from '@/constants/notifications';
+import { PENDING_NOTIFICATION_LIMITS } from '@/constants/notifications';
 import { queryKeys } from '@/features/tasks/queryKeys';
 import { fake, requestExactAlarmPermissionsAsync } from '@/testing/fakeNotifications';
 import { memorySecureStore } from '@/testing/memorySecureStore';
@@ -125,6 +125,7 @@ describe('describeCoverage', () => {
       lastFireAt: new Date(2026, 10, 14, 9, 0),
       limitedBy: null,
       completeUntil: new Date(NOW.getTime() + 14 * DAY_MS),
+      pendingLimit: PENDING_NOTIFICATION_LIMITS.ios,
       ...overrides,
     },
   });
@@ -138,22 +139,31 @@ describe('describeCoverage', () => {
     });
   });
 
-  it('separates the last pending reminder from the guarantee when the limit was reached', () => {
-    const text = describeCoverage(
-      coverage({
-        pendingCount: MAX_PENDING_NOTIFICATIONS,
-        limitedBy: 'pending-limit',
-        completeUntil: new Date(2026, 10, 13, 15, 0),
-        lastFireAt: new Date(2026, 10, 13, 15, 0),
-      }),
-    );
+  it.each([
+    ['iOS', PENDING_NOTIFICATION_LIMITS.ios],
+    ['Android', PENDING_NOTIFICATION_LIMITS.android],
+  ])(
+    'separates the last pending reminder from the guarantee at the %s limit (%i)',
+    (_platform, limit) => {
+      const text = describeCoverage(
+        coverage({
+          pendingCount: limit - 2, // two places taken by the daily notifications
+          pendingLimit: limit,
+          limitedBy: 'pending-limit',
+          completeUntil: new Date(2026, 10, 13, 15, 0),
+          lastFireAt: new Date(2026, 10, 13, 15, 0),
+        }),
+      );
 
-    expect(text?.summary).toMatch(/^60 task reminders scheduled/);
-    expect(text?.summary).not.toMatch(/Every reminder/);
-    expect(text?.warning).toMatch(
-      /keeps at most 60 notifications, so reminders after .+ at 15:00 are not scheduled yet/,
-    );
-  });
+      expect(text?.summary).toMatch(new RegExp(`^${limit - 2} task reminders scheduled`));
+      expect(text?.summary).not.toMatch(/Every reminder/);
+      expect(text?.warning).toMatch(
+        new RegExp(
+          `keeps at most ${limit} notifications, so reminders after .+ at 15:00 are not scheduled yet`,
+        ),
+      );
+    },
+  );
 
   it('warns when unsynced occurrences cut coverage short', () => {
     const text = describeCoverage(
@@ -188,6 +198,7 @@ describe('ReminderCoverageSummary', () => {
           lastFireAt: new Date(Date.now() + 3600_000),
           limitedBy: null,
           completeUntil: new Date(Date.now() + 14 * DAY_MS),
+          pendingLimit: PENDING_NOTIFICATION_LIMITS.ios,
         },
       }));
     });

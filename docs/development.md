@@ -23,7 +23,7 @@ image) and JDK 17+ (Android Studio's bundled JBR works).
 ```bash
 cp .env.example .env                    # repo root: database container; set both passwords
 cp backend/.env.example backend/.env    # set DJANGO_SECRET_KEY and the app password in DATABASE_URL
-docker compose up -d db                 # PostgreSQL on localhost:5434
+docker compose up -d db                 # PostgreSQL on localhost:5434 (loopback only)
 
 cd backend
 python -m venv .venv
@@ -31,11 +31,26 @@ python -m venv .venv
 pip install --require-hashes -r requirements-dev.txt
 pip install --no-deps -e .
 python manage.py migrate
-python manage.py runserver 0.0.0.0:8001 # 0.0.0.0 so the Android emulator can connect
+python manage.py runserver              # 127.0.0.1:8001 (apps/core's default)
 ```
 
 Ports 5434 (database) and 8001 (API) avoid clashing with a local PostgreSQL on 5432 and
 with the RPG project (5433, 8000), so both can run side by side.
+
+**Network exposure.** Both listen on loopback only: Compose publishes the database on
+`127.0.0.1:5434` and `[::1]:5434` (both, because `localhost` resolves to `::1` first on
+Windows and a refused IPv6 attempt costs 2 seconds per connection), and `runserver`
+defaults to `127.0.0.1:8001`. Nothing else is needed for devices: the Android emulator
+reaches the PC's loopback as `10.0.2.2`, and a USB phone uses `adb reverse`
+(docs/manual-testing.md). Check with
+`Get-NetTCPConnection -State Listen -LocalPort 8001,5434`.
+
+If a phone ever has to reach the API over Wi-Fi instead, enable it explicitly and only
+for that session: run `python manage.py runserver 0.0.0.0:8001`, add the PC's LAN IP to
+`DJANGO_ALLOWED_HOSTS` in `backend/.env`, start Metro with
+`EXPO_PUBLIC_API_URL=http://<LAN IP>:8001/api/v1` (and `--clear`), and allow Python
+through the Windows firewall for private networks only. The database never needs to be
+reachable from the network. Never forward these ports on the router.
 
 ### Database isolation and roles
 

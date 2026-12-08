@@ -296,7 +296,16 @@ each has its own spoken description. The headline percentage is the server's.
   the "Something went wrong" after reopening the app with an expired access token: the
   sync and the server-computed reads waited for one token refresh and then wrote at the
   same moment (implementation-progress, Phase 3 closeout). The API client also refreshes
-  only once for requests rejected with the same token.
+  only once for requests rejected with the same token. A failed write rolls back and
+  releases the queue; a transaction's own helpers write through its `txn`, so nothing
+  waits on itself.
+- **A sync answer belongs to the account that asked.** A sync records the cached
+  profile's id when it starts and applies the response only if, inside the write
+  transaction, the id is still the same. Otherwise a sign-out (which empties the
+  database) while the request was out would let the late answer write the old account's
+  tasks and cursor into the empty database, where the next account to sign in would see
+  them: with no cached profile left, sign-in has nothing to compare against and clears
+  nothing (found and fixed in the Phase 3 approval review).
 
 ## 4a. Notifications and task reminders
 
@@ -345,24 +354,28 @@ server-side scheduler, push token or notification table.
   restarts), and Expo re-arms only on boot and app update. So the first reconcile of
   every app process schedules everything again (`rearm`), which re-registers the alarm
   under the same identifier; later reconciles in the process diff against the store.
-  It costs one native call per pending notification (at most 60) once per process.
+  It costs one native call per pending notification once per process (200 on the
+  emulator: about 3 s, then the app is usable throughout).
 
 - **Fire times.** A time of day is wall time on the occurrence's date in the task's zone.
   An offset counts whole days as calendar days ("1 day before" a 09:00 task is 09:00 the
   day before, even across DST) and the rest as elapsed minutes. DST gaps resolve like
   the server (`zonedDateTimeToInstant`). Passed reminders are skipped.
-- **Limits.** At most `MAX_PENDING_NOTIFICATIONS` (60, under iOS's 64) pending, within
+- **Limits.** At most `MAX_PENDING_NOTIFICATIONS` pending, within
   `SCHEDULING_HORIZON_DAYS` (14); the soonest win and later ones are scheduled by later
-  reconciles. 60 is an app choice, not an Android limit (Android caps an app at 500
-  alarms); it is shared with the daily notifications and snoozes, and nothing schedules
-  more while the app stays unopened, so a heavy schedule (20 tasks × 2 rules a day) is
-  covered for about a day and a half (analysis: implementation-progress, Phase 3
-  closeout).
+  reconciles. The limit is per platform (`PENDING_NOTIFICATION_LIMITS` in
+  `constants/notifications.ts`, chosen once when the module loads and passed to the pure
+  planner as `pendingLimit`): **iOS 60**, under the 64 it keeps per app; **Android
+  200**, well under AlarmManager's 500 alarms per app (`max_alarms_per_uid`; each
+  pending notification is one alarm). It is shared with the daily notifications and
+  snoozes, and nothing schedules more while the app stays unopened, so a heavy schedule
+  (20 tasks × 2 rules a day) is covered for about 5 days on Android and a day and a half
+  on iOS (implementation-progress, Phase 3 approval).
 - **Coverage.** The plan reports how many task reminders are pending, the last one, and
   until when coverage is complete: the horizon, or less when the pending limit cut the
   list (`pending-limit`) or occurrences are synced only up to an earlier date
   (`synced-occurrences`). Settings → Notifications shows it ("Scheduled reminders") and
-  warns only in those two cases; the last reminder's date is stated separately from the
+  warns only in those two cases, naming the limit the plan applied (`pendingLimit`); the last reminder's date is stated separately from the
   guarantee, so a sparse schedule isn't read as limited. Planning visits reminders in order of a cheap lower bound on their fire
   time and stops once nothing later can make the cut, so its cost follows the budget,
   not the number of tasks and days (150 tasks × 30 synced days: ~90 ms in Node; it was

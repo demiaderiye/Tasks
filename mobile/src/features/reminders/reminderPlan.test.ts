@@ -1,7 +1,7 @@
 import { describe, expect, it } from '@jest/globals';
 
 import type { TaskReminder } from '@/api/types';
-import { MAX_PENDING_NOTIFICATIONS, SCHEDULING_HORIZON_DAYS } from '@/constants/notifications';
+import { PENDING_NOTIFICATION_LIMITS, SCHEDULING_HORIZON_DAYS } from '@/constants/notifications';
 import { addDaysToIsoDate } from '@/lib/dates';
 
 import {
@@ -21,6 +21,8 @@ import {
 } from './reminderPlan';
 
 const NOW = new Date('2026-11-12T10:00:00Z');
+/** Most tests plan with the smaller (iOS) limit; the Android one has its own tests. */
+const IOS_LIMIT = PENDING_NOTIFICATION_LIMITS.ios;
 const ACCOUNT = 7;
 
 const offset = (minutes: number, id = `r${minutes}`): TaskReminder => ({
@@ -57,6 +59,7 @@ function plan(overrides: Partial<PlanInput> = {}) {
     permissionGranted: true,
     deviceTimeZone: 'UTC',
     precision: 'approximate',
+    pendingLimit: IOS_LIMIT,
     rearm: false,
     // A sync on NOW's day: the device holds occurrences through Dec 11.
     syncedThrough: '2026-12-11',
@@ -255,12 +258,10 @@ describe('planNotificationChanges: task reminders', () => {
       },
     }).schedule;
 
-    expect(tasksOnly).toHaveLength(MAX_PENDING_NOTIFICATIONS);
+    expect(tasksOnly).toHaveLength(IOS_LIMIT);
     expect(fireAt(tasksOnly.at(-1))).toBe('2026-11-24T14:00:00.000Z');
-    expect(withDaily).toHaveLength(MAX_PENDING_NOTIFICATIONS);
-    expect(withDaily.filter((n) => n.data.kind === 'task-reminder')).toHaveLength(
-      MAX_PENDING_NOTIFICATIONS - 1,
-    );
+    expect(withDaily).toHaveLength(IOS_LIMIT);
+    expect(withDaily.filter((n) => n.data.kind === 'task-reminder')).toHaveLength(IOS_LIMIT - 1);
   });
 });
 
@@ -321,7 +322,7 @@ describe('planNotificationChanges: choosing the soonest reminders', () => {
           due.at !== null && due.at > now.getTime() && due.at <= horizon,
       )
       .sort((a, b) => a.at - b.at || a.identifier.localeCompare(b.identifier))
-      .slice(0, MAX_PENDING_NOTIFICATIONS)
+      .slice(0, IOS_LIMIT)
       .map((due) => due.identifier);
   }
 
@@ -338,7 +339,7 @@ describe('planNotificationChanges: choosing the soonest reminders', () => {
     const { schedule } = plan({ candidates, now });
 
     const expected = bruteForce(candidates, now);
-    expect(expected.length).toBe(MAX_PENDING_NOTIFICATIONS);
+    expect(expected.length).toBe(IOS_LIMIT);
     expect(schedule.map((notification) => notification.identifier)).toEqual(expected);
   });
 });
@@ -628,12 +629,14 @@ describe('planNotificationChanges: coverage', () => {
       lastFireAt: new Date('2026-11-12T13:45:00.000Z'),
       completeUntil: HORIZON_END,
       limitedBy: null,
+      pendingLimit: IOS_LIMIT,
     });
     expect(plan({ candidates: [] }).coverage).toEqual({
       pendingCount: 0,
       lastFireAt: null,
       completeUntil: HORIZON_END,
       limitedBy: null,
+      pendingLimit: IOS_LIMIT,
     });
   });
 
@@ -727,24 +730,117 @@ describe('planNotificationChanges: realistic workloads', () => {
       const { schedule, coverage } = plan({ candidates });
 
       const expected = eligible(candidates);
-      expect(expected.length).toBeGreaterThan(MAX_PENDING_NOTIFICATIONS);
+      expect(expected.length).toBeGreaterThan(IOS_LIMIT);
       expect(schedule.map((n) => n.identifier)).toEqual(
-        expected.slice(0, MAX_PENDING_NOTIFICATIONS).map((due) => due.identifier),
+        expected.slice(0, IOS_LIMIT).map((due) => due.identifier),
       );
       expect(fireAt(schedule.at(-1))).toBe(lastIso);
       // Nothing left out fires before the last one scheduled.
       const lastScheduled = new Date(lastIso).getTime();
-      expect(
-        expected.slice(MAX_PENDING_NOTIFICATIONS).every((due) => due.at >= lastScheduled),
-      ).toBe(true);
+      expect(expected.slice(IOS_LIMIT).every((due) => due.at >= lastScheduled)).toBe(true);
       expect(coverage).toEqual({
-        pendingCount: MAX_PENDING_NOTIFICATIONS,
+        pendingCount: IOS_LIMIT,
         lastFireAt: new Date(lastIso),
         completeUntil: new Date(lastIso),
         limitedBy: 'pending-limit',
+        pendingLimit: IOS_LIMIT,
       });
     },
   );
+
+  describe('at the Android limit', () => {
+    const ANDROID_LIMIT = PENDING_NOTIFICATION_LIMITS.android;
+
+    it.each([
+      // tasks, offsets, the last reminder the budget holds (null: all 14 days fit)
+      [5, [15], null],
+      [10, [15, 60], '2026-11-22T10:00:00.000Z'],
+      [20, [15, 60], '2026-11-17T10:00:00.000Z'],
+    ] as const)(
+      '%i daily tasks with %j: the soonest fill 200 places, or the horizon',
+      (count, offsets, lastIso) => {
+        const candidates = dailyTasks(count, [...offsets]);
+
+        const { schedule, coverage } = plan({ candidates, pendingLimit: ANDROID_LIMIT });
+
+        const expected = eligible(candidates);
+        const held = expected.slice(0, ANDROID_LIMIT);
+        expect(schedule.map((n) => n.identifier)).toEqual(held.map((due) => due.identifier));
+        if (lastIso === null) {
+          expect(expected.length).toBeLessThan(ANDROID_LIMIT);
+          expect(coverage?.limitedBy).toBeNull();
+          expect(coverage?.completeUntil).toEqual(
+            new Date(NOW.getTime() + SCHEDULING_HORIZON_DAYS * 24 * 3600_000),
+          );
+          return;
+        }
+        expect(fireAt(schedule.at(-1))).toBe(lastIso);
+        expect(expected.slice(ANDROID_LIMIT).every((due) => due.at >= Date.parse(lastIso))).toBe(
+          true,
+        );
+        expect(coverage).toEqual({
+          pendingCount: ANDROID_LIMIT,
+          lastFireAt: new Date(lastIso),
+          completeUntil: new Date(lastIso),
+          limitedBy: 'pending-limit',
+          pendingLimit: ANDROID_LIMIT,
+        });
+      },
+    );
+
+    it('schedules what iOS would, earliest first, and then the next ones', () => {
+      const candidates = dailyTasks(20, [15, 60]);
+
+      const ios = plan({ candidates }).schedule.map((n) => n.identifier);
+      const android = plan({ candidates, pendingLimit: ANDROID_LIMIT }).schedule.map(
+        (n) => n.identifier,
+      );
+
+      expect(android).toHaveLength(ANDROID_LIMIT);
+      expect(android.slice(0, IOS_LIMIT)).toEqual(ios);
+      expect(new Set(android).size).toBe(android.length);
+    });
+
+    it('daily notifications and a snooze take their share of the 200', () => {
+      const candidates = dailyTasks(20, [15, 60]);
+      const snooze: PendingNotification = {
+        identifier: snoozeIdentifier('task-0:2026-11-12'),
+        title: 'Task 0',
+        body: 'Due today at 07:00',
+        data: {
+          kind: 'task-reminder',
+          accountId: ACCOUNT,
+          taskId: 'task-0',
+          occurrenceKey: 'task-0:2026-11-12',
+          fireAt: '2026-11-12T10:05:00.000Z',
+          precision: 'approximate',
+          fingerprint: 'snooze|x',
+        },
+      };
+
+      const { schedule, coverage } = plan({
+        candidates,
+        pending: [snooze],
+        pendingLimit: ANDROID_LIMIT,
+        preferences: {
+          ...DEFAULT_NOTIFICATION_PREFERENCES,
+          dailyPlanning: { enabled: true, time: '08:00' },
+          dailyReview: { enabled: true, time: '20:30' },
+        },
+      });
+
+      expect(schedule.filter((n) => n.identifier.startsWith('daily-'))).toHaveLength(2);
+      expect(
+        schedule.filter((n) => n.identifier.startsWith('task-reminder:')).map((n) => n.identifier),
+      ).toEqual(
+        eligible(candidates)
+          .slice(0, ANDROID_LIMIT - 3)
+          .map((due) => due.identifier),
+      );
+      expect(coverage?.pendingCount).toBe(ANDROID_LIMIT - 2);
+      expect(coverage?.pendingLimit).toBe(ANDROID_LIMIT);
+    });
+  });
 
   it('daily notifications and a snooze take their share of the budget', () => {
     const candidates = dailyTasks(10, [15, 60]);
@@ -777,10 +873,10 @@ describe('planNotificationChanges: realistic workloads', () => {
     expect(schedule.filter((n) => n.identifier.startsWith('daily-'))).toHaveLength(2);
     expect(reminders.map((n) => n.identifier)).toEqual(
       eligible(candidates)
-        .slice(0, MAX_PENDING_NOTIFICATIONS - 3)
+        .slice(0, IOS_LIMIT - 3)
         .map((due) => due.identifier),
     );
-    expect(coverage?.pendingCount).toBe(MAX_PENDING_NOTIFICATIONS - 2);
+    expect(coverage?.pendingCount).toBe(IOS_LIMIT - 2);
     expect(coverage?.limitedBy).toBe('pending-limit');
   });
 
@@ -827,7 +923,7 @@ describe('planNotificationChanges: realistic workloads', () => {
   it('completing or archiving frees capacity for the next reminder', () => {
     const candidates = dailyTasks(10, [15, 60]);
     const before = plan({ candidates });
-    const next = eligible(candidates)[MAX_PENDING_NOTIFICATIONS];
+    const next = eligible(candidates)[IOS_LIMIT];
 
     // Task 0's occurrences are gone (archived): its reminders leave and the next ones join.
     const after = plan({
@@ -838,7 +934,7 @@ describe('planNotificationChanges: realistic workloads', () => {
     expect(after.cancel.every((id) => id.startsWith('task-reminder:task-0:'))).toBe(true);
     expect(after.cancel.length).toBeGreaterThan(0);
     expect(after.schedule.map((n) => n.identifier)).toContain(next?.identifier);
-    expect(after.coverage?.pendingCount).toBe(MAX_PENDING_NOTIFICATIONS);
+    expect(after.coverage?.pendingCount).toBe(IOS_LIMIT);
   });
 
   it('after days unopened, the next reconcile schedules from the new now', () => {
@@ -852,7 +948,7 @@ describe('planNotificationChanges: realistic workloads', () => {
 
     const after = plan({ candidates, now: later, pending: stillPending });
 
-    const after60 = eligible(candidates, later).slice(0, MAX_PENDING_NOTIFICATIONS);
+    const after60 = eligible(candidates, later).slice(0, IOS_LIMIT);
     expect(after.cancel).toEqual([]);
     expect(
       [...stillPending.map((n) => n.identifier), ...after.schedule.map((n) => n.identifier)].sort(),

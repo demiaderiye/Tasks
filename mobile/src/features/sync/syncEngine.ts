@@ -11,6 +11,7 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { apiRequest } from '@/api/client';
 import type { SyncResponse } from '@/api/types';
+import { getCachedProfile } from '@/features/settings/profileCache';
 import {
   deleteRowsMissingFromServer,
   deleteTaskOccurrences,
@@ -40,13 +41,18 @@ export interface SyncOutcome {
 
 export async function synchronize(db: SQLiteDatabase): Promise<SyncOutcome> {
   const notices: SyncNotice[] = [];
+  // Whose data this run brings in. Signing out clears the database while a request may
+  // still be out; the answer then belongs to an account no longer here and is dropped.
+  const accountId = (await getCachedProfile(db))?.id ?? null;
   let fullResync = (await getMeta(db, CURSOR_KEY)) === null;
 
   for (let round = 0; round < MAX_ROUNDS; round += 1) {
     const entries = await readSendableEntries(db, BATCH_SIZE);
     const response = await sendBatch(db, entries, fullResync);
     const summary = summarizeResults(response.results, entries);
-    await applyResponse(db, response, summary, fullResync);
+    if (!(await applyResponse(db, accountId, response, summary, fullResync))) {
+      return { notices: [] };
+    }
     notices.push(...summary.notices);
 
     if (summary.needsFullResync && !fullResync) {
@@ -86,13 +92,19 @@ async function sendBatch(
   }
 }
 
+/** False, writing nothing, when `accountId` is no longer the account signed in here. */
 async function applyResponse(
   db: SQLiteDatabase,
+  accountId: number | null,
   response: SyncResponse,
   summary: ResultSummary,
   fullResync: boolean,
-): Promise<void> {
+): Promise<boolean> {
+  let applied = false;
   await writeTransaction(db, async (txn) => {
+    // Inside the transaction, so a sign-out's clearing either came first (and is seen
+    // here) or waits for this one to commit.
+    if ((await getCachedProfile(txn))?.id !== accountId) return;
     await removeOperations(txn, summary.settledOperationIds);
     for (const task of summary.serverTasks) {
       await rebaseTaskUpdates(txn, task.id, task.updated_at);
@@ -123,7 +135,9 @@ async function applyResponse(
 
     await setMeta(txn, CURSOR_KEY, response.cursor);
     await setMeta(txn, LAST_SYNCED_KEY, new Date().toISOString());
+    applied = true;
   });
+  return applied;
 }
 
 function union<T>(first: Set<T>, second: Set<T>): Set<T> {

@@ -21,7 +21,7 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 import { Platform } from 'react-native';
 
 import type { IsoDate } from '@/api/types';
-import { SNOOZE_MINUTES } from '@/constants/notifications';
+import { MAX_PENDING_NOTIFICATIONS, SNOOZE_MINUTES } from '@/constants/notifications';
 import { OCCURRENCE_WINDOW_DAYS } from '@/constants/tasks';
 import { getCachedProfile } from '@/features/settings/profileCache';
 import { getOpenOccurrenceKeys, getReminderCandidates } from '@/features/tasks/taskRepository';
@@ -327,6 +327,7 @@ async function reconcileOnce(
     permissionGranted: permission === 'granted',
     deviceTimeZone: zone,
     precision,
+    pendingLimit: MAX_PENDING_NOTIFICATIONS,
     rearm,
     syncedThrough: synced,
   });

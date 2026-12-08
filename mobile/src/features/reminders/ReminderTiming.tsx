@@ -8,7 +8,7 @@ import { useState } from 'react';
 import { Linking, Platform, Text, View } from 'react-native';
 
 import { Button } from '@/components/Button';
-import { MAX_PENDING_NOTIFICATIONS, SCHEDULING_HORIZON_DAYS } from '@/constants/notifications';
+import { SCHEDULING_HORIZON_DAYS } from '@/constants/notifications';
 import { fontSizes, fontWeights, spacing } from '@/constants/theme';
 import { createThemedStyles } from '@/features/appearance/theme';
 import { queryKeys } from '@/features/tasks/queryKeys';
@@ -63,7 +63,7 @@ export function describeCoverage(report: CoverageReport): CoverageText | null {
     case 'pending-limit':
       return {
         summary,
-        warning: `This device keeps at most ${MAX_PENDING_NOTIFICATIONS} notifications, so reminders after ${formatMoment(coverage.completeUntil)} are not scheduled yet. Opening the app schedules the next ones.`,
+        warning: `This device keeps at most ${coverage.pendingLimit} notifications, so reminders after ${formatMoment(coverage.completeUntil)} are not scheduled yet. Opening the app schedules the next ones.`,
       };
     case 'synced-occurrences':
       return {

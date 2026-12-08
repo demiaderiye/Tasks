@@ -14,14 +14,16 @@ Three terminals from the repo root (first-time setup is in `docs/development.md`
    ```
    cd backend
    .venv/Scripts/python manage.py migrate
-   .venv/Scripts/python manage.py runserver 0.0.0.0:8001
+   .venv/Scripts/python manage.py runserver
    ```
+   It listens on `127.0.0.1:8001`; the emulator reaches it as `10.0.2.2:8001`.
 3. **Emulator:** start one from Android Studio → Device Manager.
 4. **App** (in `mobile/`):
    - First time, or after adding a native module: `npm run android` (builds and installs
      the development build, about 5 minutes; on Windows see the CMake note in
      `docs/development.md`).
-   - Afterwards: `npx expo start --dev-client`, then open Task App on the emulator.
+   - Afterwards: `npx expo start --dev-client --port 8081`, then open Task App on the
+     emulator. Run one Metro only (docs/development.md, "Which Metro serves the app").
 
 ### Physical Android phone
 
@@ -33,10 +35,9 @@ through a tunnel service.
 1. Enable USB debugging on the phone (Settings → About phone → tap Build number 7 times;
    Developer options → USB debugging), connect it, accept the prompt, and check that
    `adb devices` lists it as `device`.
-2. **API on loopback only** (in `backend/`):
-   `.venv/Scripts/python manage.py runserver 127.0.0.1:8001`. `localhost` is in
-   `DJANGO_ALLOWED_HOSTS`. If the emulator setup above is already running the API on
-   `0.0.0.0:8001`, it works too, but it is reachable from the local network.
+2. **API** (in `backend/`): `.venv/Scripts/python manage.py runserver` (loopback only,
+   `127.0.0.1:8001`; the same server the emulator uses). `localhost` is in
+   `DJANGO_ALLOWED_HOSTS`.
 3. **Forward the ports:** `adb -d reverse tcp:8081 tcp:8081` and
    `adb -d reverse tcp:8001 tcp:8001` (`-d` = the USB device, when an emulator also runs).
    Repeat after reconnecting the cable or restarting adb.
@@ -241,6 +242,29 @@ times from `logcat -b events` (`notification_enqueue`), against the emulator's c
 These are emulator figures; Android doesn't promise second-level delivery, and phones
 with vendor battery managers may differ (physical-phone checklist below).
 Not measured on the emulator: a screen lock with a PIN (the emulator has none set).
+
+Pending-notification capacity (Phase 3 approval, 2026-12-08, same emulator and APK, a
+temporary account with 20 daily tasks × 2 reminders, i.e. 560 in the 14-day horizon;
+daily planning on). Repeat it with `adb shell dumpsys alarm`, counting
+`Alarm{… com.taskapp.app}` entries.
+- [x] `dumpsys alarm` reports `max_alarms_per_uid=500`. After signing in: 200 alarms
+      for the app at 200 distinct times (199 task reminders, earliest first from the next
+      one, plus daily planning), the last on the fifth day. Settings → Scheduled
+      reminders: "199 task reminders scheduled; the last one is on Sun, Dec 13 at 13:45."
+      with "This device keeps at most 200 notifications, so reminders after Sun, Dec 13
+      at 13:45 are not scheduled yet."
+- [x] Force-stop (0 alarms), then open: all 200 re-armed about 7 s after launch, the
+      first appearing at 4.5 s (development build, bundle from Metro). Returning to the
+      foreground left the same 200 times, no duplicates; no scheduling errors in logcat.
+- [x] Granting "Alarms & reminders" rescheduled all 200 as exact (`window=0`); revoking
+      it stopped the app and cancelled them, and reopening re-armed 200 approximate ones.
+- [x] Airplane mode: completing a task showed "Offline. 1 change(s) will sync when you
+      reconnect."; reconnecting synced it (one completion, one sync operation on the
+      server).
+- [x] Reopening after the 15-minute access token expired: one 401, one refresh, the
+      sync retried and succeeded, then streaks and the weekly rate; no notice.
+- [x] API on `127.0.0.1:8001` only: the emulator reached it as `10.0.2.2:8001`, and as
+      `localhost:8001` through `adb reverse tcp:8001 tcp:8001` (the phone setup).
 
 - [ ] **Untested:** a physical device (OEM battery savers), the lock screen with a
       screen lock set (content shows, actions require unlocking), TalkBack on the

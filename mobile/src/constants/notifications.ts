@@ -2,6 +2,7 @@
  * How this device schedules local notifications (docs/architecture.md §4a). Device
  * behavior, not server rules, so these are not generated from the backend.
  */
+import { Platform } from 'react-native';
 
 /**
  * How far ahead reminders are kept pending. Reconciling on every app start, foreground
@@ -11,11 +12,20 @@
 export const SCHEDULING_HORIZON_DAYS = 14;
 
 /**
- * At most this many of the app's notifications are pending at once (the soonest first).
- * iOS keeps only 64 per app and Android limits alarms per app, so the budget stays under
- * both; daily notifications and snoozes count against it too.
+ * At most this many of the app's notifications are pending at once (the soonest first);
+ * daily notifications and snoozes count against it too. iOS keeps only the 64 soonest
+ * per app. Android documents no limit, but AlarmManager refuses more than 500 alarms per
+ * app (`max_alarms_per_uid`), and each pending notification is one alarm; 200 stays well
+ * under it (docs/implementation-progress.md, Phase 3 approval).
  */
-export const MAX_PENDING_NOTIFICATIONS = 60;
+export const PENDING_NOTIFICATION_LIMITS: Readonly<Record<'android' | 'ios', number>> = {
+  android: 200,
+  ios: 60,
+};
+
+/** The limit on this device; any other platform gets the smaller one. */
+export const MAX_PENDING_NOTIFICATIONS =
+  Platform.OS === 'android' ? PENDING_NOTIFICATION_LIMITS.android : PENDING_NOTIFICATION_LIMITS.ios;
 
 /** "Snooze" on a task reminder shows it again this many minutes later. */
 export const SNOOZE_MINUTES = 10;
