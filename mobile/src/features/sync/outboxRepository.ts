@@ -2,7 +2,9 @@ import { randomUUID } from 'expo-crypto';
 import type { SQLiteBindValue, SQLiteDatabase } from 'expo-sqlite';
 
 import type { OperationType, Uuid } from '@/api/types';
+import { getCachedProfile } from '@/features/settings/profileCache';
 import { assertNever } from '@/lib/assertNever';
+import { serializeWrite } from '@/storage/database';
 
 import { planEnqueue, type NewOperation, type OutboxEntry } from './outboxPlanner';
 
@@ -40,8 +42,22 @@ async function readEntries(
   return rows.map(toEntry);
 }
 
-/** Call inside the same transaction as the local write it describes. */
+/** A local change made with no account signed in here (after a sign-out's clearing). */
+export class SignedOutError extends Error {
+  constructor() {
+    super('No account is signed in on this device.');
+    this.name = 'SignedOutError';
+  }
+}
+
+/**
+ * Call inside the same transaction as the local write it describes. Throws
+ * `SignedOutError`, rolling the change back, when local data has no account: a change
+ * tapped while a sign-out's clearing waited in the write queue would otherwise land in the
+ * emptied database and be sent as the next account's.
+ */
 export async function enqueueOperation(db: SQLiteDatabase, operation: NewOperation): Promise<void> {
+  if ((await getCachedProfile(db)) === null) throw new SignedOutError();
   const plan = planEnqueue(await readEntries(db), operation);
   switch (plan.kind) {
     case 'append':
@@ -79,15 +95,17 @@ export function readSendableEntries(db: SQLiteDatabase, limit: number): Promise<
 export async function setInFlight(db: SQLiteDatabase, seqs: number[], inFlight: boolean) {
   if (seqs.length === 0) return;
   const placeholders = seqs.map(() => '?').join(', ');
-  await db.runAsync(`UPDATE outbox SET in_flight = ? WHERE seq IN (${placeholders})`, [
-    inFlight ? 1 : 0,
-    ...seqs,
-  ]);
+  await serializeWrite(db, () =>
+    db.runAsync(`UPDATE outbox SET in_flight = ? WHERE seq IN (${placeholders})`, [
+      inFlight ? 1 : 0,
+      ...seqs,
+    ]),
+  );
 }
 
 /** After a crash mid-sync nothing is really in flight; the server replays duplicates safely. */
 export async function resetInFlight(db: SQLiteDatabase): Promise<void> {
-  await db.runAsync('UPDATE outbox SET in_flight = 0');
+  await serializeWrite(db, () => db.runAsync('UPDATE outbox SET in_flight = 0'));
 }
 
 export async function removeOperations(db: SQLiteDatabase, operationIds: Uuid[]): Promise<void> {

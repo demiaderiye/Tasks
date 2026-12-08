@@ -8,6 +8,7 @@ User 1─1 UserSettings
 User 1─* TaskCategory
 User 1─* Task *─0..1 TaskCategory          (SET NULL on category delete)
 Task 1─* TaskSchedule                      (ordered versions, exactly one current)
+Task 1─* TaskReminder                      (reminder rules; replaced as a set)
 Task 1─* TaskCompletion *─1 TaskSchedule   (append-only; version that generated it)
 Occurrences are virtual: computed from schedule versions, never stored.
 User 1─* StreakRecord *─0..1 Task          (longest run per streak; current is derived)
@@ -19,14 +20,15 @@ User 1─* SyncOperation                     (idempotency log)
 | Model | Key fields | Notes |
 |---|---|---|
 | `User` (`AbstractUser`) | `email` (unique, login), `display_name` | `username`, `first_name`, `last_name` removed. Emails stored lowercased. |
-| `UserSettings` | `user` (PK, 1:1), `timezone` (IANA, validated), `notifications_enabled`, `daily_reminder_time` | Created atomically with the user. |
+| `UserSettings` | `user` (PK, 1:1), `timezone` (IANA, validated) | Created atomically with the user. Notification preferences are device-local (architecture §4a). |
 
 ## tasks
 
 | Model | Key fields | Constraints / indexes |
 |---|---|---|
 | `TaskCategory` | `user`, `name`, `color` (`#RRGGBB`) | Unique `(user, lower(name))`; check color regex. |
-| `Task` | `user`, `category?`, `title`, `description`, `priority` (1–4), `difficulty` (1–5), `reminder_time?`, `reminder_repeat_interval_minutes?`, `is_active` | Checks: difficulty range, priority values, non-empty title, repeat interval only with a reminder time and within 5–240 min. Indexes `(user, is_active)`, `(user, updated_at)`. The API's `due_date`/`due_time`/`timezone`/`recurrence` describe the current schedule version. |
+| `Task` | `user`, `category?`, `title`, `description`, `priority` (1–4), `difficulty` (1–5), `is_active` | Checks: difficulty range, priority values, non-empty title. Indexes `(user, is_active)`, `(user, updated_at)`. The API's `due_date`/`due_time`/`timezone`/`recurrence` describe the current schedule version. |
+| `TaskReminder` | `id` (UUID, client-suppliable), `task`, `minutes_before?` (0–10080), `time_of_day?` | Exactly one anchor (check); offset range (check); unique `(task, minutes_before)` and `(task, time_of_day)`. Ordered offsets first (largest first), then times. Replaced as a set with the task. |
 | `TaskSchedule` | `task`, `version`, `kind` (`one_time`/`recurring`), `timezone`, `due_time?`, `due_date?` (one-time), `frequency`/`interval`/`weekdays[]`/`month_day?`/`start_date`/`end_date?` (recurring), `effective_from`, `effective_until?`, `created_at` | Unique `(task, version)`; partial unique `(task) WHERE effective_until IS NULL` (one current); **exclusion constraint**: `daterange(effective_from, effective_until, '[)')` never overlaps per task (btree_gist); fields must match kind; interval 1–99, end ≥ start, weekly weekdays, monthly day. Immutable except `effective_until`. |
 | `TaskCompletion` | `task`, `schedule`, `occurrence_key` (`YYYY-MM-DD` or `undated:<segment>`), `scheduled_for?`, `completed_at`, `source` (`online`/`offline_sync`), `reopened_at?` | Partial unique `(task, occurrence_key) WHERE reopened_at IS NULL` — one active completion per logical instance. Indexes `(task, scheduled_for)`, `updated_at`. |
 | `StreakRecord` | `user`, `kind` (`task`/`daily`), `task?`, `longest`, `longest_reached_on?`, `updated_at` | Unique `(user, kind, task)` with NULLs not distinct; task set ⇔ kind `task`. Raised (never lowered) in the completion transaction; current streaks are derived, never stored. |
@@ -79,10 +81,14 @@ an archived task still counted for.
 
 ## Mobile SQLite cache
 
-Mirrors the API shapes: `categories`, `tasks` (recurrence as JSON), `occurrences`
+Mirrors the API shapes: `categories`, `tasks` (recurrence and reminder rules as JSON), `occurrences`
 keyed by occurrence key (`completed_at` set + `completion_id` NULL = completed offline,
 not yet synced), `outbox`
 (queued operations, `in_flight` flag), `meta` (sync cursor, cached profile, read-only
 copy of the streak summary with its fetch time). The database file is `task-app.db`. Schema
 migrations use `PRAGMA user_version` (`mobile/src/storage/database.ts`). `tasks.updated_at`
-always holds the server's version stamp — the base for conflict detection.
+always holds the server's version stamp — the base for conflict detection. Schema v4
+(Phase 3) moved each task's `reminder_time` into a `reminders` rule list, dropped the
+repeat interval, and rewrote queued task operations the same way. Notification
+identifiers and delivery preferences are not in SQLite: the OS holds pending
+notifications and the preferences live in the secure store.

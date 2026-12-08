@@ -35,7 +35,7 @@ class RegistrationSerializer(serializers.Serializer[User]):
 class UserSettingsSerializer(serializers.ModelSerializer[UserSettings]):
     class Meta:
         model = UserSettings
-        fields = ("timezone", "notifications_enabled", "daily_reminder_time")
+        fields = ("timezone",)
 
 
 class ProfileSerializer(serializers.ModelSerializer[User]):

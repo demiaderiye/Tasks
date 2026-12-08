@@ -13,6 +13,7 @@ import type {
   Priority,
   Recurrence,
   Task,
+  TaskReminder,
   Uuid,
 } from '@/api/types';
 
@@ -55,8 +56,8 @@ interface TaskRow {
   difficulty: number;
   due_date: string | null;
   due_time: string | null;
-  reminder_time: string | null;
-  reminder_repeat_interval_minutes: number | null;
+  /** JSON array of TaskReminder, as the API sends it. */
+  reminders: string;
   timezone: string;
   is_active: number;
   recurrence: string | null;
@@ -88,8 +89,7 @@ const TASK_COLUMNS = [
   'difficulty',
   'due_date',
   'due_time',
-  'reminder_time',
-  'reminder_repeat_interval_minutes',
+  'reminders',
   'timezone',
   'is_active',
   'recurrence',
@@ -130,8 +130,7 @@ function toTask(row: TaskRow): Task {
     difficulty: row.difficulty,
     due_date: row.due_date,
     due_time: row.due_time,
-    reminder_time: row.reminder_time,
-    reminder_repeat_interval_minutes: row.reminder_repeat_interval_minutes,
+    reminders: JSON.parse(row.reminders) as TaskReminder[],
     timezone: row.timezone,
     is_active: row.is_active === 1,
     recurrence: row.recurrence ? (JSON.parse(row.recurrence) as Recurrence) : null,
@@ -246,8 +245,9 @@ export async function getTaskOccurrences(
 }
 
 /**
- * Incomplete, live occurrences of active tasks with a reminder, dated in [from, to].
- * Offline-completed occurrences already have completed_at set, so they drop out at once.
+ * Open occurrences of active tasks that have reminder rules, dated in [from, to]: the
+ * reminder plan's input. Offline completions already set completed_at, so a completed
+ * occurrence drops out at once, before it syncs.
  */
 export async function getReminderCandidates(
   db: SQLiteDatabase,
@@ -257,16 +257,16 @@ export async function getReminderCandidates(
   const rows = await db.getAllAsync<{
     task_id: string;
     title: string;
-    occurrence_id: string;
-    scheduled_for: string;
-    reminder_time: string;
-    reminder_repeat_interval_minutes: number | null;
+    due_time: string | null;
     timezone: string;
+    reminders: string;
+    occurrence_key: string;
+    scheduled_for: string;
   }>(
-    `SELECT t.id AS task_id, t.title, o.id AS occurrence_id, o.scheduled_for,
-            t.reminder_time, t.reminder_repeat_interval_minutes, t.timezone
+    `SELECT t.id AS task_id, t.title, t.due_time, t.timezone, t.reminders,
+            o.id AS occurrence_key, o.scheduled_for
        FROM occurrences o JOIN tasks t ON t.id = o.task_id
-      WHERE t.is_active = 1 AND t.reminder_time IS NOT NULL
+      WHERE t.is_active = 1 AND t.reminders <> '[]'
         AND o.is_cancelled = 0 AND o.completed_at IS NULL
         AND o.scheduled_for BETWEEN ? AND ?`,
     [from, to],
@@ -274,12 +274,30 @@ export async function getReminderCandidates(
   return rows.map((row) => ({
     taskId: row.task_id,
     taskTitle: row.title,
-    occurrenceId: row.occurrence_id,
+    occurrenceKey: row.occurrence_key,
     scheduledFor: row.scheduled_for,
-    reminderTime: row.reminder_time,
-    repeatIntervalMinutes: row.reminder_repeat_interval_minutes,
+    dueTime: row.due_time,
     timeZone: row.timezone,
+    reminders: JSON.parse(row.reminders) as TaskReminder[],
   }));
+}
+
+/**
+ * Which of `keys` are still open: present, not completed, and of an active task. A key
+ * missing locally (an occurrence a schedule revision dropped) is not open.
+ */
+export async function getOpenOccurrenceKeys(
+  db: SQLiteDatabase,
+  keys: readonly string[],
+): Promise<Set<string>> {
+  if (keys.length === 0) return new Set();
+  const rows = await db.getAllAsync<{ id: string }>(
+    `SELECT o.id FROM occurrences o JOIN tasks t ON t.id = o.task_id
+      WHERE o.id IN (${keys.map(() => '?').join(', ')})
+        AND o.completed_at IS NULL AND o.is_cancelled = 0 AND t.is_active = 1`,
+    [...keys],
+  );
+  return new Set(rows.map((row) => row.id));
 }
 
 export async function getTask(db: SQLiteDatabase, taskId: Uuid): Promise<Task | null> {
@@ -345,8 +363,7 @@ function taskRowValues(task: Task): SQLiteBindValue[] {
     task.difficulty,
     task.due_date,
     task.due_time,
-    task.reminder_time,
-    task.reminder_repeat_interval_minutes,
+    JSON.stringify(task.reminders),
     task.timezone,
     task.is_active ? 1 : 0,
     task.recurrence ? JSON.stringify(task.recurrence) : null,

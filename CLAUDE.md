@@ -38,7 +38,42 @@ and *current* streak (always computed) vs *longest* streak (stored, never lowere
   `taskCommands.ts` plus the sync outbox (categories and profile are online-only API
   calls; streaks and the weekly completion rate have a read-only SQLite cache via
   `storage/jsonCache.ts`). Upcoming reads the synced occurrence window. Server state
-  uses TanStack Query; Zustand only for session and sync status.
+  uses TanStack Query; Zustand only for session and sync status. Every SQLite write goes
+  through `writeTransaction` / `serializeWrite` (`storage/database.ts`): expo-sqlite has
+  no busy timeout, so concurrent writers fail with "database is locked".
+- Notifications (docs/architecture.md §4a): reminder *rules* are `TaskReminder` rows that
+  travel nested in the task; delivery is local notifications only. One reconciler,
+  `features/reminders/reminderScheduler.ts`, applies the pure plan in `reminderPlan.ts`
+  (diff by stable identity, never cancel-all); it reads candidates from SQLite and never
+  expands recurrence. Taps and actions go through `notificationResponses.ts`, and
+  Complete uses the normal completion command. Delivery preferences are per device
+  (`notificationPreferences.ts`), never account settings. No push service, no server-side
+  scheduling. Precise timing is the opt-in OS `SCHEDULE_EXACT_ALARM` access (never
+  `USE_EXACT_ALARM`), shown as it is, with no app toggle; Expo's scheduled list doesn't
+  prove an alarm exists, so the first reconcile of each process re-arms.
+
+### Session isolation (mobile, security requirement)
+Work started in one authentication session must never change tokens, local data, sync
+cursors, query caches or scheduled notifications after that session ends, even when the
+same account signs in again: an account id can't tell two sessions apart. Each sign-in and
+each sign-out or expiry starts a new session (`tokenStorage.session()` /
+`sessionCheck()`, docs/architecture.md §4).
+- Anything asynchronous that writes after an `await` on the network (sync answers,
+  refreshed tokens, cached server values, profile, mutation `onSuccess` cache updates)
+  takes a `sessionCheck()` before the request and re-checks it inside the same
+  serialized write (`writeTransaction`, `setMeta`'s check, `saveRefreshed`), never before
+  queueing it.
+- Requests of an ended session never call the auth-failure handler and never share a
+  token refresh with the current session.
+- Outbox operations need a signed-in account in local data (`enqueueOperation` throws
+  `SignedOutError`), so nothing queued behind a sign-out is sent as the next account's.
+- Sign-out keeps its order: end the session (`tokenStorage.clear`), cancel notifications
+  (waits for a reconcile in flight), clear SQLite, clear the query cache. An expired
+  session ends the session but keeps local data, so dropping a stale answer must never
+  drop a local change (the outbox keeps it; resending is idempotent).
+- New features that write asynchronously get a regression test for a sign-out and for
+  a sign-in as the same account before the answer arrives (`syncConcurrency.test.ts`,
+  `client.test.ts`).
 
 ### Server-computed values
 - The mobile client is untrusted: streaks, the weekly completion rate and every other
@@ -68,7 +103,9 @@ No Redis, Celery, microservices or Kubernetes.
 - `EXPO_PUBLIC_*` values are embedded in the app bundle, so never put secrets there.
   Tokens live in `expo-secure-store` only.
 - Local ports are 5434 (database) and 8001 (API) so this app runs beside the RPG project
-  (5433/8000); the Compose project name `task-app` keeps its own database volume.
+  (5433/8000); the Compose project name `task-app` keeps its own database volume. Both
+  listen on loopback only (Compose publishes `127.0.0.1` and `[::1]`; `runserver`
+  defaults to `127.0.0.1:8001` via `apps/core`); devices use `10.0.2.2` or `adb reverse`.
 - The backend connects as `task_app_user`, a non-superuser role that owns `task_app`
   and is created by `docker/postgres/initdb/10-app-role.sh`. Never put the container's
   superuser (`POSTGRES_USER`) in `backend/.env` or CI's `DATABASE_URL`.

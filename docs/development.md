@@ -23,7 +23,7 @@ image) and JDK 17+ (Android Studio's bundled JBR works).
 ```bash
 cp .env.example .env                    # repo root: database container; set both passwords
 cp backend/.env.example backend/.env    # set DJANGO_SECRET_KEY and the app password in DATABASE_URL
-docker compose up -d db                 # PostgreSQL on localhost:5434
+docker compose up -d db                 # PostgreSQL on localhost:5434 (loopback only)
 
 cd backend
 python -m venv .venv
@@ -31,11 +31,26 @@ python -m venv .venv
 pip install --require-hashes -r requirements-dev.txt
 pip install --no-deps -e .
 python manage.py migrate
-python manage.py runserver 0.0.0.0:8001 # 0.0.0.0 so the Android emulator can connect
+python manage.py runserver              # 127.0.0.1:8001 (apps/core's default)
 ```
 
 Ports 5434 (database) and 8001 (API) avoid clashing with a local PostgreSQL on 5432 and
 with the RPG project (5433, 8000), so both can run side by side.
+
+**Network exposure.** Both listen on loopback only: Compose publishes the database on
+`127.0.0.1:5434` and `[::1]:5434` (both, because `localhost` resolves to `::1` first on
+Windows and a refused IPv6 attempt costs 2 seconds per connection), and `runserver`
+defaults to `127.0.0.1:8001`. Nothing else is needed for devices: the Android emulator
+reaches the PC's loopback as `10.0.2.2`, and a USB phone uses `adb reverse`
+(docs/manual-testing.md). Check with
+`Get-NetTCPConnection -State Listen -LocalPort 8001,5434`.
+
+If a phone ever has to reach the API over Wi-Fi instead, enable it explicitly and only
+for that session: run `python manage.py runserver 0.0.0.0:8001`, add the PC's LAN IP to
+`DJANGO_ALLOWED_HOSTS` in `backend/.env`, start Metro with
+`EXPO_PUBLIC_API_URL=http://<LAN IP>:8001/api/v1` (and `--clear`), and allow Python
+through the Windows firewall for private networks only. The database never needs to be
+reachable from the network. Never forward these ports on the router.
 
 ### Database isolation and roles
 
@@ -145,8 +160,24 @@ npm run android             # expo run:android — builds a development build an
 
 The app uses native modules (SQLite, SecureStore), so it needs a development build rather
 than Expo Go. On Windows set `JAVA_HOME` to Android Studio's `jbr` folder and
-`ANDROID_HOME` to the SDK if they are not already configured. On a physical device set
-`EXPO_PUBLIC_API_URL` to your machine's LAN IP and add it to `DJANGO_ALLOWED_HOSTS`.
+`ANDROID_HOME` to the SDK if they are not already configured. For a physical phone use
+USB and `adb reverse` (docs/manual-testing.md, "Physical Android phone") rather than
+exposing the API on the network.
+
+**Which Metro serves the app.** The development build has no launcher of its own: it
+loads its JavaScript from `10.0.2.2:8081` on the emulator (the PC's port 8081) and from
+`localhost:8081` on a phone. Whatever Metro listens on 8081 serves it, even one started
+days ago for another checkout or with another `EXPO_PUBLIC_API_URL`, and the app then
+runs that old bundle without any error. Before testing a change:
+
+- list the listeners (`Get-NetTCPConnection -LocalPort 8081,8082 -State Listen`, then
+  `Get-CimInstance Win32_Process -Filter "ProcessId=<pid>"` for the command line) and run
+  one Metro for this repo on 8081: `cd mobile; npx expo start --dev-client --port 8081`
+  (add `--clear` after changing `.env` or `EXPO_PUBLIC_*` values, which are inlined into
+  the bundle);
+- to use another port, point the app at it: the dev menu (`adb shell input keyevent 82`)
+  → Change Bundle Location, e.g. `localhost:8090` with `adb reverse tcp:8090
+  tcp:8090`.
 
 **Windows path length:** with the SDK's default CMake 3.22.1, the native build fails with
 `ninja: error: mkdir(...): No such file or directory` on long project paths (its bundled

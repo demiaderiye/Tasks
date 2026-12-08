@@ -1,6 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useController, useForm, useWatch, type Control } from 'react-hook-form';
-import { Switch, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
 
 import { FREQUENCIES, PRIORITIES, type Category } from '@/api/types';
 import { Button } from '@/components/Button';
@@ -13,13 +13,13 @@ import {
   TASK_DIFFICULTY_MAX,
   TASK_DIFFICULTY_MIN,
   FREQUENCY_LABELS,
-  MAX_REMINDER_REPEATS,
   PRIORITY_LABELS,
-  REMINDER_REPEAT_OPTIONS,
   WEEKDAY_SHORT_LABELS,
 } from '@/constants/tasks';
 import { fontSizes, fontWeights, spacing } from '@/constants/theme';
 import { createThemedStyles } from '@/features/appearance/theme';
+import { useReminderDeliveryNotice } from '@/features/reminders/hooks';
+import { RemindersField } from '@/features/reminders/RemindersField';
 
 import { taskFormSchema, type TaskFormValues } from '../taskDraft';
 
@@ -46,10 +46,6 @@ const frequencyOptions = FREQUENCIES.map((value) => ({
   label: FREQUENCY_LABELS[value],
 }));
 const weekdayOptions = WEEKDAY_SHORT_LABELS.map((label, value) => ({ value, label }));
-const repeatOptions = REMINDER_REPEAT_OPTIONS.map((minutes) => ({
-  value: minutes,
-  label: minutes < 60 ? `${minutes} min` : `${minutes / 60} h`,
-}));
 
 export function TaskForm({
   initialValues,
@@ -112,7 +108,7 @@ export function TaskForm({
       )}
       <DateField control={control} name="dueTime" label="Due time" mode="time" />
 
-      <Text style={styles.section}>Reminder</Text>
+      <Text style={styles.section}>Reminders</Text>
       <ReminderFields control={control} />
 
       <Button label={submitLabel} loading={submitting} onPress={handleSubmit(onSubmit)} />
@@ -155,45 +151,21 @@ function RecurrenceFields({ control }: { control: Control<TaskFormValues> }) {
 }
 
 function ReminderFields({ control }: { control: Control<TaskFormValues> }) {
-  const styles = useStyles();
-  const reminderTime = useWatch({ control, name: 'reminderTime' });
-  const repeat = useController({ control, name: 'repeatReminder' });
-  const interval = useController({ control, name: 'repeatIntervalMinutes' });
+  const { field, fieldState } = useController({ control, name: 'reminders' });
+  const [scheduleType, dueDate, dueTime] = useWatch({
+    control,
+    name: ['scheduleType', 'dueDate', 'dueTime'],
+  });
+  const deliveryNotice = useReminderDeliveryNotice();
   return (
-    <>
-      <DateField control={control} name="reminderTime" label="Remind me at" mode="time" />
-      {reminderTime !== null ? (
-        <>
-          <View style={styles.switchRow}>
-            <Text style={styles.switchLabel}>Remind again if not completed</Text>
-            <Switch
-              accessibilityLabel="Remind again if not completed"
-              value={repeat.field.value}
-              onValueChange={repeat.field.onChange}
-            />
-          </View>
-          {repeat.field.value ? (
-            <>
-              <ChoiceChips
-                label="Repeat every"
-                options={repeatOptions}
-                isSelected={(minutes) => interval.field.value === minutes}
-                onPress={interval.field.onChange}
-                error={interval.fieldState.error?.message}
-              />
-              <Text style={styles.hint}>
-                Repeats until you complete it, the day ends, or {MAX_REMINDER_REPEATS} more
-                reminders have gone off.
-              </Text>
-            </>
-          ) : null}
-        </>
-      ) : (
-        <Text style={styles.hint}>
-          No reminder. Reminders need a due date or a recurring schedule.
-        </Text>
-      )}
-    </>
+    <RemindersField
+      reminders={field.value}
+      onChange={field.onChange}
+      isDated={scheduleType === 'recurring' || dueDate !== null}
+      hasDueTime={dueTime !== null}
+      error={fieldState.error?.message}
+      deliveryNotice={deliveryNotice}
+    />
   );
 }
 
@@ -266,7 +238,7 @@ function DateField({
   clearable = true,
 }: {
   control: Control<TaskFormValues>;
-  name: 'dueDate' | 'dueTime' | 'startDate' | 'endDate' | 'reminderTime';
+  name: 'dueDate' | 'dueTime' | 'startDate' | 'endDate';
   label: string;
   mode?: 'date' | 'time';
   clearable?: boolean;
@@ -293,6 +265,4 @@ const useStyles = createThemedStyles((colors) => ({
     marginTop: spacing.sm,
   },
   hint: { color: colors.textMuted, fontSize: fontSizes.sm },
-  switchRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  switchLabel: { color: colors.text, fontWeight: fontWeights.semibold, flex: 1 },
 }));

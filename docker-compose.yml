@@ -16,7 +16,12 @@ services:
       TASK_APP_DB_USER: ${TASK_APP_DB_USER:-task_app_user}
       TASK_APP_DB_PASSWORD: ${TASK_APP_DB_PASSWORD:?Set TASK_APP_DB_PASSWORD in .env (see .env.example)}
     ports:
-      - "${POSTGRES_PORT:-5434}:5432"
+      # Loopback only: the host's Django connects through localhost, and nothing else on
+      # the network should reach the database (docs/development.md, network exposure).
+      # Both loopbacks, because "localhost" resolves to ::1 first on Windows, where a
+      # refused IPv6 attempt costs 2 s before IPv4 is tried.
+      - "127.0.0.1:${POSTGRES_PORT:-5434}:5432"
+      - "[::1]:${POSTGRES_PORT:-5434}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./docker/postgres/initdb:/docker-entrypoint-initdb.d:ro

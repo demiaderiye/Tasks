@@ -31,7 +31,7 @@ cp .env.example .env && cp backend/.env.example backend/.env   # then set passwo
 docker compose up -d db                                         # PostgreSQL on port 5434
 cd backend && python -m venv .venv && .venv/Scripts/activate
 pip install --require-hashes -r requirements-dev.txt && pip install --no-deps -e .
-python manage.py migrate && python manage.py runserver 0.0.0.0:8001
+python manage.py migrate && python manage.py runserver        # 127.0.0.1:8001
 # new terminal
 cd mobile && cp .env.example .env && npm install && npm run android
 ```

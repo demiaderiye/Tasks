@@ -24,6 +24,9 @@ DEBUG: bool = env.bool("DJANGO_DEBUG", default=False)
 ALLOWED_HOSTS: list[str] = env.list("DJANGO_ALLOWED_HOSTS", default=[])
 
 INSTALLED_APPS = [
+    # First, so its `runserver` (127.0.0.1:8001 by default) takes precedence over the
+    # staticfiles one: the earliest app providing a command wins.
+    "apps.core",
     "django.contrib.admin",
     "django.contrib.auth",
     "django.contrib.contenttypes",
@@ -35,7 +38,6 @@ INSTALLED_APPS = [
     "rest_framework_simplejwt.token_blacklist",
     "django_filters",
     "drf_spectacular",
-    "apps.core",
     "apps.accounts",
     "apps.tasks",
     "apps.sync",

@@ -1,7 +1,7 @@
 """Task domain models.
 
 Ownership: every row is reachable from exactly one ``User`` (category/task/streak record
-directly; schedules/completions via task). UUID keys let the mobile client create tasks
+directly; schedules/reminders/completions via task). UUID keys let the mobile client create tasks
 offline with stable identities.
 
 Scheduled occurrences are *virtual*: computed from ``TaskSchedule`` versions by
@@ -25,7 +25,7 @@ from django.contrib.postgres.fields import (
 )
 from django.core.validators import RegexValidator
 from django.db import models
-from django.db.models import Func, Q
+from django.db.models import F, Func, Q
 from django.db.models.functions import Lower
 
 from apps.core.models import TimestampedModel
@@ -93,11 +93,6 @@ class Task(TimestampedModel):
     )
     # Effort, 1-5: a planning aid shown with the task and used to filter lists.
     difficulty = models.PositiveSmallIntegerField(default=config.TASK_DIFFICULTY_DEFAULT)
-    # Local time of day to remind on each occurrence's date (dated occurrences only).
-    reminder_time = models.TimeField(null=True, blank=True)
-    # Minutes between follow-up reminders while the occurrence stays incomplete;
-    # null = remind once. Delivery is scheduled on the device (see config).
-    reminder_repeat_interval_minutes = models.PositiveSmallIntegerField(null=True, blank=True)
     is_active = models.BooleanField(default=True)
     # When the task was (last) archived. Lets day-based rules (daily streaks) keep
     # counting a task that was archived only after the day it was due.
@@ -121,15 +116,6 @@ class Task(TimestampedModel):
                 condition=Q(priority__in=TaskPriority.values), name="task_priority_valid"
             ),
             models.CheckConstraint(condition=~Q(title=""), name="task_title_not_empty"),
-            models.CheckConstraint(
-                condition=Q(reminder_repeat_interval_minutes__isnull=True)
-                | Q(
-                    reminder_time__isnull=False,
-                    reminder_repeat_interval_minutes__gte=config.REMINDER_REPEAT_INTERVAL_MIN_MINUTES,
-                    reminder_repeat_interval_minutes__lte=config.REMINDER_REPEAT_INTERVAL_MAX_MINUTES,
-                ),
-                name="task_reminder_repeat_valid",
-            ),
         )
 
     def __str__(self) -> str:
@@ -270,6 +256,54 @@ class TaskSchedule(models.Model):
 
     def __str__(self) -> str:
         return f"v{self.version} {self.kind} schedule of {self.task_id}"
+
+
+class TaskReminder(models.Model):
+    """One reminder rule of a task, applied to each of its dated occurrences.
+
+    Exactly one anchor: ``minutes_before`` the occurrence's due time (0 = at the due time;
+    needs a due time), or ``time_of_day`` on the occurrence's local date (for tasks
+    without one). Rules belong to the task, not to a schedule version: they are a current
+    preference with no history, and relative offsets stay right when the schedule is
+    revised. Devices schedule the notifications; no delivery state is stored here.
+    The ID is client-generated so a rule keeps its identity across offline edits.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    task = models.ForeignKey(Task, on_delete=models.CASCADE, related_name="reminders")
+    minutes_before = models.PositiveIntegerField(null=True, blank=True)
+    time_of_day = models.TimeField(null=True, blank=True)
+
+    class Meta:
+        # Offsets first (nearest the due time last), then times of day; NULLs sort last.
+        ordering = (F("minutes_before").desc(nulls_last=True), "time_of_day", "id")
+        constraints = (
+            models.CheckConstraint(
+                condition=Q(minutes_before__isnull=False, time_of_day__isnull=True)
+                | Q(minutes_before__isnull=True, time_of_day__isnull=False),
+                name="task_reminder_one_anchor",
+            ),
+            models.CheckConstraint(
+                condition=Q(minutes_before__isnull=True)
+                | Q(minutes_before__lte=config.REMINDER_MAX_MINUTES_BEFORE),
+                name="task_reminder_offset_range",
+            ),
+            # NULLs are distinct, so each constraint only compares rules of its own kind.
+            models.UniqueConstraint(
+                fields=("task", "minutes_before"), name="task_reminder_unique_offset"
+            ),
+            models.UniqueConstraint(
+                fields=("task", "time_of_day"), name="task_reminder_unique_time"
+            ),
+        )
+
+    def __str__(self) -> str:
+        anchor = (
+            f"{self.minutes_before} min before"
+            if self.minutes_before is not None
+            else f"at {self.time_of_day}"
+        )
+        return f"Reminder {anchor} for {self.task_id}"
 
 
 class CompletionSource(models.TextChoices):

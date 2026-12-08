@@ -4,13 +4,14 @@ import { useSQLiteContext } from 'expo-sqlite';
 import { useEffect } from 'react';
 import { AppState } from 'react-native';
 
-import { NetworkError, userFacingMessage } from '@/api/errors';
+import { ApiError, NetworkError, userFacingMessage } from '@/api/errors';
 import { refreshReminders } from '@/features/reminders/reminderScheduler';
 import { LOCAL_QUERY_KEY, SERVER_COMPUTED_QUERY_KEY } from '@/features/tasks/queryKeys';
-import { getMeta } from '@/storage/database';
+import { createSerialRunner } from '@/lib/serialRunner';
+import { getMeta, LAST_SYNCED_KEY } from '@/storage/database';
 
 import { countPendingOperations, resetInFlight } from './outboxRepository';
-import { LAST_SYNCED_KEY, synchronize } from './syncEngine';
+import { synchronize } from './syncEngine';
 import { useSyncStore } from './syncStore';
 
 /**
@@ -24,15 +25,20 @@ export function useSyncCoordinator(): void {
 
   useEffect(() => {
     const store = useSyncStore.getState();
-    let current: Promise<void> | null = null;
-    let rerunRequested = false;
-    // Set on unmount. The root remounts when Android recreates the activity (e.g. after a
-    // font size change), and SQLiteProvider then closes this database under a run still in
-    // flight. That run's failure is not a sync failure: it must not surface a notice or touch
-    // the closed database again. The remounted coordinator syncs on its own.
-    let disposed = false;
+    // Disposed on unmount. The root remounts when Android recreates the activity (e.g.
+    // after a font size change), and SQLiteProvider then closes this database under a run
+    // still in flight. That run's failure is not a sync failure: it must not surface a
+    // notice or touch the closed database again. The remounted coordinator syncs on its own.
+    const runner = createSerialRunner(() => runOnce());
+    const disposed = () => runner.isDisposed;
 
     const publishFailure = (error: unknown) => {
+      // Server and network errors carry their own message. Anything else (SQLite, a bug)
+      // only shows "Something went wrong", so it is logged: name and message, which never
+      // include tokens or request bodies.
+      if (!(error instanceof ApiError || error instanceof NetworkError)) {
+        console.warn('Sync failed unexpectedly', error);
+      }
       if (!(error instanceof NetworkError)) {
         store.update({
           notices: [
@@ -56,37 +62,24 @@ export function useSyncCoordinator(): void {
         // (streaks, weekly completion rate).
         await queryClient.invalidateQueries({ queryKey: [SERVER_COMPUTED_QUERY_KEY] });
       } catch (error) {
-        if (!disposed) publishFailure(error);
+        if (!disposed()) publishFailure(error);
       }
       store.update({ isSyncing: false });
-      if (disposed) return;
+      if (disposed()) return;
       store.update({
         pendingCount: await countPendingOperations(db),
         lastSyncedAt: await getMeta(db, LAST_SYNCED_KEY),
       });
       await queryClient.invalidateQueries({ queryKey: [LOCAL_QUERY_KEY] });
-      // Pulled changes (other devices, completions, reminder edits) reshape the plan.
+      // Pulled changes (other devices, completions, reminder edits) reshape the plan. Runs
+      // after every sync attempt, so foregrounding and startup also reconcile reminders
+      // (permission or time zone changes) without a second app-state listener.
       refreshReminders();
     };
 
-    const run = (): Promise<void> => {
-      if (current) {
-        rerunRequested = true;
-        return current;
-      }
-      current = (async () => {
-        do {
-          rerunRequested = false;
-          await runOnce();
-        } while (rerunRequested && !disposed);
-      })().finally(() => {
-        current = null;
-      });
-      return current;
-    };
-
+    const run = runner.run;
     store.update({ runner: run });
-    void resetInFlight(db).then(() => (disposed ? undefined : run()));
+    void resetInFlight(db).then(() => (disposed() ? undefined : run()));
 
     const appStateSubscription = AppState.addEventListener('change', (state) => {
       if (state === 'active') void run();
@@ -96,7 +89,7 @@ export function useSyncCoordinator(): void {
     });
 
     return () => {
-      disposed = true;
+      runner.dispose();
       appStateSubscription.remove();
       networkSubscription.remove();
       store.update({ runner: null });

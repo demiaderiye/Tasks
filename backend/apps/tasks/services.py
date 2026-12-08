@@ -1,4 +1,4 @@
-"""Task commands: create, update (including schedule revisions), archive.
+"""Task commands: create, update (including schedule revisions and reminder rules), archive.
 
 Occurrences are virtual, so no command materializes or cancels occurrence rows. A
 schedule change appends a ``TaskSchedule`` version; history (earlier versions and every
@@ -13,7 +13,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.accounts.models import User
-from apps.tasks.models import Task, TaskCategory, TaskSchedule
+from apps.tasks.models import Task, TaskCategory, TaskReminder, TaskSchedule
 from apps.tasks.recurrence import Frequency
 from apps.tasks.scheduling import user_today
 from apps.tasks.timeline import ScheduleKind
@@ -30,6 +30,15 @@ class RecurrenceInput:
 
 
 @dataclass(frozen=True)
+class ReminderInput:
+    """One reminder rule; exactly one of ``minutes_before`` and ``time_of_day`` is set."""
+
+    id: UUID
+    minutes_before: int | None = None
+    time_of_day: time | None = None
+
+
+@dataclass(frozen=True)
 class TaskInput:
     """Complete desired state of a task's editable fields (already validated)."""
 
@@ -41,8 +50,15 @@ class TaskInput:
     due_date: date | None
     due_time: time | None
     recurrence: RecurrenceInput | None
-    reminder_time: time | None = None
-    reminder_repeat_interval_minutes: int | None = None
+    reminders: tuple[ReminderInput, ...] = ()
+
+
+def reminder_inputs_of(task: Task) -> tuple[ReminderInput, ...]:
+    """A task's stored rules as inputs (uses ``prefetch_related("reminders")``)."""
+    return tuple(
+        ReminderInput(id=r.id, minutes_before=r.minutes_before, time_of_day=r.time_of_day)
+        for r in task.reminders.all()
+    )
 
 
 def recurrence_input_from_schedule(schedule: TaskSchedule) -> RecurrenceInput | None:
@@ -71,6 +87,7 @@ def create_task(user: User, task_input: TaskInput, *, task_id: UUID | None = Non
     # never silently update someone's existing row.
     task.save(force_insert=True)
     _add_schedule_version(task, task_input, version=1, effective_from=user_today(user))
+    _replace_reminders(task, task_input.reminders)
     return task
 
 
@@ -81,9 +98,12 @@ def update_task(task: Task, task_input: TaskInput) -> Task:
     locked = Task.objects.select_for_update().get(pk=task.pk)
     current = TaskSchedule.objects.get(task=locked, effective_until__isnull=True)
     _assign_fields(locked, task_input)
+    # Always saved, so updated_at moves even when only the reminder rules changed: devices
+    # receive the task again and stale offline edits of it are detected as conflicts.
     locked.save()
     if _schedule_differs(current, task_input):
         _revise_schedule(locked, current, task_input)
+    _replace_reminders(locked, task_input.reminders)
     return locked
 
 
@@ -155,8 +175,27 @@ def _assign_fields(task: Task, task_input: TaskInput) -> None:
     task.category = task_input.category
     task.priority = task_input.priority
     task.difficulty = task_input.difficulty
-    task.reminder_time = task_input.reminder_time
-    task.reminder_repeat_interval_minutes = task_input.reminder_repeat_interval_minutes
+
+
+def _replace_reminders(task: Task, desired: tuple[ReminderInput, ...]) -> None:
+    """Make the task's rules exactly ``desired``, keeping each rule's (client) ID.
+
+    Rules carry no history, so a changed set is rewritten: deleting first means two rules
+    can swap offsets without tripping the per-task unique constraints mid-update. An ID
+    already used by another task's rule fails the insert loudly (IntegrityError -> 409 or
+    a rejected sync operation) instead of moving someone else's row.
+    """
+    current = set(
+        TaskReminder.objects.filter(task=task).values_list("id", "minutes_before", "time_of_day")
+    )
+    wanted = {(r.id, r.minutes_before, r.time_of_day) for r in desired}
+    if current == wanted:
+        return  # unrelated edits leave the rules untouched
+    TaskReminder.objects.filter(task=task).delete()
+    TaskReminder.objects.bulk_create(
+        TaskReminder(id=r.id, task=task, minutes_before=r.minutes_before, time_of_day=r.time_of_day)
+        for r in desired
+    )
 
 
 def _schedule_differs(current: TaskSchedule, task_input: TaskInput) -> bool:

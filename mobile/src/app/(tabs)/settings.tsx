@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { Switch, Text, View } from 'react-native';
+import { Text } from 'react-native';
 
 import { userFacingMessage } from '@/api/errors';
 import type { Profile } from '@/api/types';
@@ -9,11 +9,11 @@ import { confirmAction } from '@/components/confirmAction';
 import { ErrorMessage, LoadingState } from '@/components/StatusViews';
 import { Screen } from '@/components/Screen';
 import { TextField } from '@/components/TextField';
-import { fontWeights, spacing, typography } from '@/constants/theme';
+import { spacing, typography } from '@/constants/theme';
 import { createThemedStyles } from '@/features/appearance/theme';
 import { ThemePreferencePicker } from '@/features/appearance/ThemePreferencePicker';
 import { useLogout } from '@/features/auth/hooks';
-import { requestReminderPermission } from '@/features/reminders/reminderScheduler';
+import { NotificationSettings } from '@/features/reminders/NotificationSettings';
 import { useProfile, useUpdateProfile } from '@/features/settings/hooks';
 import { syncNow, useSyncStore } from '@/features/sync/syncStore';
 import { deviceTimeZone, isValidTimeZone } from '@/lib/dates';
@@ -77,17 +77,6 @@ function SettingsForm({ profile }: { profile: Profile }) {
         variant="secondary"
         onPress={() => setTimeZone(deviceTimeZone())}
       />
-      <View style={styles.row}>
-        <Text style={styles.label}>Notifications</Text>
-        <Switch
-          accessibilityLabel="Notifications"
-          value={profile.settings.notifications_enabled}
-          onValueChange={(enabled) => {
-            updateProfile.mutate({ settings: { notifications_enabled: enabled } });
-            if (enabled) void requestReminderPermission();
-          }}
-        />
-      </View>
       {updateProfile.error ? (
         <Text style={styles.error}>{userFacingMessage(updateProfile.error)}</Text>
       ) : null}
@@ -97,6 +86,9 @@ function SettingsForm({ profile }: { profile: Profile }) {
         disabled={timeZoneError !== undefined}
         onPress={save}
       />
+
+      <Text style={styles.heading}>Notifications</Text>
+      <NotificationSettings />
 
       <Text style={styles.heading}>Appearance</Text>
       <ThemePreferencePicker />
@@ -128,7 +120,5 @@ function SettingsForm({ profile }: { profile: Profile }) {
 const useStyles = createThemedStyles((colors) => ({
   heading: { ...typography.heading, color: colors.text, marginTop: spacing.md },
   muted: { color: colors.textMuted },
-  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  label: { color: colors.text, fontWeight: fontWeights.semibold },
   error: { color: colors.danger },
 }));

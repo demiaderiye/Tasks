@@ -39,7 +39,8 @@ def build_change_feed(user: User, since: datetime | None) -> ChangeFeed:
     today = user_today(user)
     window_start = today - timedelta(days=config.SYNC_OCCURRENCE_LOOKBACK_DAYS)
     window_end = today + timedelta(days=task_config.OCCURRENCE_WINDOW_DAYS)
-    tasks = list(owned_tasks(user))
+    # Reminder rules travel with each task (TaskSerializer), one extra query in all.
+    tasks = list(owned_tasks(user).prefetch_related("reminders"))
     occurrences = sync_occurrences(tasks, window_start, window_end, today)
 
     if since is None:

@@ -10,6 +10,11 @@ export async function getCachedProfile(db: SQLiteDatabase): Promise<Profile | nu
   return raw ? (JSON.parse(raw) as Profile) : null;
 }
 
-export async function cacheProfile(db: SQLiteDatabase, profile: Profile): Promise<void> {
-  await setMeta(db, PROFILE_KEY, JSON.stringify(profile));
+/** `sessionCheck`: for a profile fetched from the server, taken before the request. */
+export async function cacheProfile(
+  db: SQLiteDatabase,
+  profile: Profile,
+  sessionCheck?: () => boolean,
+): Promise<void> {
+  await setMeta(db, PROFILE_KEY, JSON.stringify(profile), sessionCheck);
 }

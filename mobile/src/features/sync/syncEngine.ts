@@ -11,6 +11,7 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { apiRequest } from '@/api/client';
 import type { SyncResponse } from '@/api/types';
+import { tokenStorage, type SessionCheck } from '@/features/auth/tokenStorage';
 import {
   deleteRowsMissingFromServer,
   deleteTaskOccurrences,
@@ -18,7 +19,7 @@ import {
   upsertOccurrence,
   upsertTask,
 } from '@/features/tasks/taskRepository';
-import { getMeta, setMeta } from '@/storage/database';
+import { getMeta, LAST_SYNCED_KEY, setMeta, writeTransaction } from '@/storage/database';
 
 import type { OutboxEntry } from './outboxPlanner';
 import {
@@ -33,7 +34,6 @@ import { summarizeResults, type ResultSummary, type SyncNotice } from './syncRes
 const BATCH_SIZE = 100; // backend: apps/sync/config.py MAX_OPERATIONS_PER_SYNC
 const MAX_ROUNDS = 10;
 const CURSOR_KEY = 'sync.cursor';
-export const LAST_SYNCED_KEY = 'sync.lastSyncedAt';
 
 export interface SyncOutcome {
   notices: SyncNotice[];
@@ -41,13 +41,20 @@ export interface SyncOutcome {
 
 export async function synchronize(db: SQLiteDatabase): Promise<SyncOutcome> {
   const notices: SyncNotice[] = [];
+  // The session this run belongs to. Signing out clears the database while a request may
+  // still be out, and signing in again (even as the same account) starts another session;
+  // an answer to an ended session is dropped. Its operations stay in the outbox if they
+  // are still there, and resending them is safe (the server deduplicates).
+  const isCurrentSession = tokenStorage.sessionCheck();
   let fullResync = (await getMeta(db, CURSOR_KEY)) === null;
 
   for (let round = 0; round < MAX_ROUNDS; round += 1) {
     const entries = await readSendableEntries(db, BATCH_SIZE);
     const response = await sendBatch(db, entries, fullResync);
     const summary = summarizeResults(response.results, entries);
-    await applyResponse(db, response, summary, fullResync);
+    if (!(await applyResponse(db, isCurrentSession, response, summary, fullResync))) {
+      return { notices: [] };
+    }
     notices.push(...summary.notices);
 
     if (summary.needsFullResync && !fullResync) {
@@ -87,13 +94,19 @@ async function sendBatch(
   }
 }
 
+/** False, writing nothing, when the session the request was sent in has ended. */
 async function applyResponse(
   db: SQLiteDatabase,
+  isCurrentSession: SessionCheck,
   response: SyncResponse,
   summary: ResultSummary,
   fullResync: boolean,
-): Promise<void> {
-  await db.withExclusiveTransactionAsync(async (txn) => {
+): Promise<boolean> {
+  let applied = false;
+  await writeTransaction(db, async (txn) => {
+    // Inside the transaction: sign-out ends the session before it queues the clearing, so
+    // the clearing either waits for this to commit or this sees the session has ended.
+    if (!isCurrentSession()) return;
     await removeOperations(txn, summary.settledOperationIds);
     for (const task of summary.serverTasks) {
       await rebaseTaskUpdates(txn, task.id, task.updated_at);
@@ -124,7 +137,9 @@ async function applyResponse(
 
     await setMeta(txn, CURSOR_KEY, response.cursor);
     await setMeta(txn, LAST_SYNCED_KEY, new Date().toISOString());
+    applied = true;
   });
+  return applied;
 }
 
 function union<T>(first: Set<T>, second: Set<T>): Set<T> {

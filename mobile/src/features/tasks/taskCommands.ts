@@ -9,6 +9,7 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 import type { IsoDateTime, Task } from '@/api/types';
 import { enqueueOperation } from '@/features/sync/outboxRepository';
 import { todayInTimeZone } from '@/lib/dates';
+import { writeTransaction } from '@/storage/database';
 
 import { occurrenceKey, planLocalScheduleEdit, type OccurrenceKey } from './occurrenceKeys';
 import {
@@ -27,7 +28,7 @@ export async function createTask(db: SQLiteDatabase, draft: TaskDraft, timezone:
   const occurrenceId = draft.recurrence ? null : occurrenceKey(taskId, draft.due_date);
   const now = new Date().toISOString();
 
-  await db.withExclusiveTransactionAsync(async (txn) => {
+  await writeTransaction(db, async (txn) => {
     await upsertTask(txn, {
       ...draft,
       id: taskId,
@@ -62,7 +63,7 @@ export type TaskChanges = Partial<TaskDraft> & { is_active?: boolean };
 
 export async function updateTask(db: SQLiteDatabase, task: Task, changes: TaskChanges) {
   const updated: Task = { ...task, ...changes };
-  await db.withExclusiveTransactionAsync(async (txn) => {
+  await writeTransaction(db, async (txn) => {
     // `updated` keeps the server's updated_at stamp: it is the conflict-check base.
     await upsertTask(txn, updated);
     if ('due_date' in changes || 'recurrence' in changes) {
@@ -100,7 +101,7 @@ export async function completeOccurrence(db: SQLiteDatabase, occurrenceId: Occur
   // Device time of the tap: the server judges eligibility as of this moment, so a
   // completion made offline late at night still counts for that day.
   const completedAt: IsoDateTime = new Date().toISOString();
-  await db.withExclusiveTransactionAsync(async (txn) => {
+  await writeTransaction(db, async (txn) => {
     await txn.runAsync(
       'UPDATE occurrences SET completed_at = ?, completion_id = NULL WHERE id = ?',
       [completedAt, occurrenceId],
@@ -114,7 +115,7 @@ export async function completeOccurrence(db: SQLiteDatabase, occurrenceId: Occur
 }
 
 export async function reopenOccurrence(db: SQLiteDatabase, occurrenceId: OccurrenceKey) {
-  await db.withExclusiveTransactionAsync(async (txn) => {
+  await writeTransaction(db, async (txn) => {
     await txn.runAsync(
       'UPDATE occurrences SET completed_at = NULL, completion_id = NULL WHERE id = ?',
       [occurrenceId],
